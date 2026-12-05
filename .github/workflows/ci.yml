@@ -38,7 +38,8 @@ jobs:
 
   app-maccatalyst:
     name: App (Mac Catalyst)
-    runs-on: macos-15
+    # MAUI ワークロードが要求する Xcode に合わせ、最新の macOS ランナーを使う
+    runs-on: macos-26
     needs: core
     steps:
       - uses: actions/checkout@v4
