@@ -4,7 +4,7 @@ namespace WiqlStudio.App.Services;
 
 /// <summary>
 /// 接続設定を端末ローカル（MAUI Preferences）に保存する。
-/// 秘密情報は含まない（テナント ID・クライアント ID は公開されても問題ない値）。
+/// 秘密情報は含まない（テナント ID・クライアント ID は公開されても問題ない値）。PAT は <see cref="PatStore"/> に保存する。
 /// </summary>
 public sealed class SettingsStore
 {
@@ -15,6 +15,7 @@ public sealed class SettingsStore
         OrganizationUrl = Get(nameof(AdoConnectionSettings.OrganizationUrl)),
         Project = Get(nameof(AdoConnectionSettings.Project)),
         Team = NullIfEmpty(Get(nameof(AdoConnectionSettings.Team))),
+        AuthMethod = Enum.TryParse<AuthMethod>(Get(nameof(AdoConnectionSettings.AuthMethod)), out var method) ? method : AuthMethod.Entra,
         TenantId = Get(nameof(AdoConnectionSettings.TenantId)),
         ClientId = Get(nameof(AdoConnectionSettings.ClientId)),
     };
@@ -24,6 +25,7 @@ public sealed class SettingsStore
         Set(nameof(AdoConnectionSettings.OrganizationUrl), settings.OrganizationUrl.Trim());
         Set(nameof(AdoConnectionSettings.Project), settings.Project.Trim());
         Set(nameof(AdoConnectionSettings.Team), settings.Team?.Trim() ?? "");
+        Set(nameof(AdoConnectionSettings.AuthMethod), settings.AuthMethod.ToString());
         Set(nameof(AdoConnectionSettings.TenantId), settings.TenantId.Trim());
         Set(nameof(AdoConnectionSettings.ClientId), settings.ClientId.Trim());
     }

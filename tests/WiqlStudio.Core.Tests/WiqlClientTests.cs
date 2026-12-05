@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using WiqlStudio.Core;
@@ -46,7 +47,7 @@ public class WiqlClientTests
             """);
         });
 
-        var client = new WiqlClient(new HttpClient(handler), new FakeTokenProvider());
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
         var result = await client.RunAsync(Settings, "SELECT [System.Id] FROM WorkItems");
 
         Assert.Equal(QueryType.Flat, result.QueryType);
@@ -80,7 +81,7 @@ public class WiqlClientTests
               """)
             : Json("""{ "value": [ { "id": 10, "fields": { "System.Title": "Epic" } }, { "id": 11, "fields": { "System.Title": "Story" } } ] }"""));
 
-        var client = new WiqlClient(new HttpClient(handler), new FakeTokenProvider());
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
         var result = await client.RunAsync(Settings, "SELECT ... FROM WorkItemLinks");
 
         Assert.Equal(QueryType.Tree, result.QueryType);
@@ -98,7 +99,7 @@ public class WiqlClientTests
             ? Json($$"""{ "queryType": "flat", "columns": [ { "referenceName": "System.Id", "name": "ID" } ], "workItems": [ {{ids}} ] }""")
             : Json("""{ "value": [] }"""));
 
-        var client = new WiqlClient(new HttpClient(handler), new FakeTokenProvider());
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
         var result = await client.RunAsync(Settings, "SELECT [System.Id] FROM WorkItems");
 
         Assert.Equal(450, result.Rows.Count);
@@ -115,7 +116,7 @@ public class WiqlClientTests
             Content = new StringContent("""{ "message": "TF51005: The query references a field that does not exist." }""", Encoding.UTF8, "application/json"),
         });
 
-        var client = new WiqlClient(new HttpClient(handler), new FakeTokenProvider());
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
         var ex = await Assert.ThrowsAsync<AdoApiException>(() => client.RunAsync(Settings, "SELECT [Bad.Field] FROM WorkItems"));
 
         Assert.Equal(HttpStatusCode.BadRequest, ex.StatusCode);
@@ -125,9 +126,9 @@ public class WiqlClientTests
     [Fact]
     public async Task IncompleteSettings_Throws()
     {
-        var client = new WiqlClient(new HttpClient(new FakeHandler(_ => Json("{}"))), new FakeTokenProvider());
+        var client = new WiqlClient(new HttpClient(new FakeHandler(_ => Json("{}"))), new FakeAuthenticator());
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => client.RunAsync(Settings with { ClientId = "" }, "SELECT [System.Id] FROM WorkItems"));
+            () => client.RunAsync(Settings with { Project = "" }, "SELECT [System.Id] FROM WorkItems"));
     }
 
     [Fact]
@@ -149,7 +150,7 @@ public class WiqlClientTests
               """)
             : Json("""{ "value": [ { "id": 1, "fields": { "System.Title": "A" } }, { "id": 2, "fields": { "System.Title": "B" } } ] }"""));
 
-        var client = new WiqlClient(new HttpClient(handler), new FakeTokenProvider());
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
         var result = await client.RunAsync(Settings, "SELECT ... FROM WorkItemLinks");
 
         var requestedFields = JsonDocument.Parse(handler.Requests[1].Body).RootElement.GetProperty("fields")
@@ -167,7 +168,7 @@ public class WiqlClientTests
             Content = new StringContent("<html>Sign in</html>", Encoding.UTF8, "text/html"),
         });
 
-        var client = new WiqlClient(new HttpClient(handler), new FakeTokenProvider());
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
         var ex = await Assert.ThrowsAsync<AdoApiException>(() => client.RunAsync(Settings, "SELECT [System.Id] FROM WorkItems"));
 
         Assert.Equal(HttpStatusCode.NonAuthoritativeInformation, ex.StatusCode);
@@ -198,14 +199,108 @@ public class WiqlClientTests
         Assert.Contains(errors, e => e.StartsWith("プロジェクトが未入力"));
     }
 
+    [Fact]
+    public void Validate_TenantAndClientIdAreOptional_AndClientIdIsIgnoredForPat()
+    {
+        Assert.Empty((Settings with { TenantId = "", ClientId = "" }).Validate());
+        Assert.Empty((Settings with { AuthMethod = AuthMethod.Pat, ClientId = "not-a-guid" }).Validate());
+    }
+
+    [Fact]
+    public void FromPat_CreatesBasicHeaderWithEmptyUserName()
+    {
+        var header = AdoAuthorization.FromPat("  my-pat  ");
+
+        Assert.Equal("Basic", header.Scheme);
+        Assert.Equal(":my-pat", Encoding.UTF8.GetString(Convert.FromBase64String(header.Parameter!)));
+    }
+
+    [Fact]
+    public async Task Pat_IsSentAsBasicAuthorization()
+    {
+        var handler = new FakeHandler(req => req.RequestUri!.AbsoluteUri.Contains("/_apis/wit/wiql")
+            ? Json("""{ "queryType": "flat", "columns": [ { "referenceName": "System.Id", "name": "ID" } ], "workItems": [ { "id": 1 } ] }""")
+            : Json("""{ "value": [ { "id": 1, "fields": {} } ] }"""));
+
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator(AdoAuthorization.FromPat("my-pat")));
+        await client.RunAsync(Settings with { AuthMethod = AuthMethod.Pat }, "SELECT [System.Id] FROM WorkItems");
+
+        var expected = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes(":my-pat"));
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.All(handler.Requests, r => Assert.Equal(expected, r.Authorization));
+    }
+
+    [Fact]
+    public async Task Unauthorized_WithPat_ExplainsHowToRecreateThePat()
+    {
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
+        {
+            Content = new StringContent("<html>Access denied</html>", Encoding.UTF8, "text/html"),
+        });
+
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator(AdoAuthorization.FromPat("expired")));
+        var ex = await Assert.ThrowsAsync<AdoApiException>(
+            () => client.RunAsync(Settings with { AuthMethod = AuthMethod.Pat }, "SELECT [System.Id] FROM WorkItems"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, ex.StatusCode);
+        Assert.StartsWith("PAT で認証できませんでした", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("11111111-2222-3333-4444-555555555555", true)]
+    [InlineData("00000000-0000-0000-0000-000000000000", false)]
+    public async Task GetDirectory_ReadsTenantFromHeader_WithoutAuthorization(string tenant, bool connected)
+    {
+        var handler = new FakeHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            response.Headers.Add(AdoOrganizationClient.ResourceTenantHeader, tenant);
+            return response;
+        });
+
+        var directory = await new AdoOrganizationClient(new HttpClient(handler)).GetDirectoryAsync("https://dev.azure.com/contoso/");
+
+        Assert.True(directory.IsKnown);
+        Assert.Equal(Guid.Parse(tenant), directory.TenantId);
+        Assert.Equal(connected, directory.IsConnectedToEntra);
+        Assert.Equal("https://dev.azure.com/contoso/_apis/connectionData", handler.Requests[0].Url);
+        Assert.Null(handler.Requests[0].Authorization);
+    }
+
+    [Fact]
+    public async Task GetDirectory_WithoutHeader_IsUnknown()
+    {
+        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        var directory = await new AdoOrganizationClient(new HttpClient(handler)).GetDirectoryAsync("https://dev.azure.com/missing");
+
+        Assert.False(directory.IsKnown);
+        Assert.False(directory.IsConnectedToEntra);
+    }
+
+    [Fact]
+    public async Task GetAuthenticatedUser_ReturnsDisplayName()
+    {
+        var handler = new FakeHandler(_ => Json("""
+            { "authenticatedUser": { "id": "x", "providerDisplayName": "Alice" }, "authorizedUser": { "id": "x" } }
+            """));
+
+        var user = await new AdoOrganizationClient(new HttpClient(handler))
+            .GetAuthenticatedUserAsync(Settings with { AuthMethod = AuthMethod.Pat }, new FakeAuthenticator(AdoAuthorization.FromPat("p")));
+
+        Assert.Equal("Alice", user);
+        Assert.StartsWith("Basic ", handler.Requests[0].Authorization);
+    }
+
     private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),
     };
 
-    private sealed class FakeTokenProvider : IAccessTokenProvider
+    private sealed class FakeAuthenticator(AuthenticationHeaderValue? header = null) : IAdoAuthenticator
     {
-        public Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default) => Task.FromResult("test-token");
+        public Task<AuthenticationHeaderValue> GetAuthorizationAsync(AdoConnectionSettings settings, CancellationToken cancellationToken = default)
+            => Task.FromResult(header ?? AdoAuthorization.FromAccessToken("test-token"));
     }
 
     private sealed record RecordedRequest(string Url, string? Authorization, string Body);

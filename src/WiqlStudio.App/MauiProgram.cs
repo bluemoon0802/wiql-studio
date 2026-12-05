@@ -18,9 +18,12 @@ public static class MauiProgram
 #endif
 
         builder.Services.AddSingleton<SettingsStore>();
-        builder.Services.AddSingleton<MsalTokenProvider>();
-        builder.Services.AddSingleton<IAccessTokenProvider>(sp => sp.GetRequiredService<MsalTokenProvider>());
+        builder.Services.AddSingleton<PatStore>();
         builder.Services.AddSingleton(_ => new HttpClient { Timeout = TimeSpan.FromMinutes(2) });
+        builder.Services.AddSingleton<AdoOrganizationClient>();
+        builder.Services.AddSingleton<MsalTokenProvider>();
+        builder.Services.AddSingleton<AuthService>();
+        builder.Services.AddSingleton<IAdoAuthenticator>(sp => sp.GetRequiredService<AuthService>());
         builder.Services.AddSingleton<WiqlClient>();
 
         return builder.Build();

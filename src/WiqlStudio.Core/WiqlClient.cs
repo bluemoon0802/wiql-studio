@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -13,7 +12,7 @@ namespace WiqlStudio.Core;
 ///   1. POST _apis/wit/wiql            … ID 一覧と列定義
 ///   2. POST _apis/wit/workitemsbatch  … 200 件ずつフィールド値
 /// </summary>
-public sealed partial class WiqlClient(HttpClient httpClient, IAccessTokenProvider tokenProvider)
+public sealed partial class WiqlClient(HttpClient httpClient, IAdoAuthenticator authenticator)
 {
     private const string ApiVersion = "7.1";
     private const string LinkFieldPrefix = "System.Links.";
@@ -39,19 +38,20 @@ public sealed partial class WiqlClient(HttpClient httpClient, IAccessTokenProvid
         if (!settings.IsComplete)
             throw new InvalidOperationException("接続設定が未入力です。");
 
-        var orgBase = settings.OrganizationUrl.TrimEnd('/');
+        var orgBase = settings.OrganizationBaseUrl;
         var projectBase = $"{orgBase}/{Uri.EscapeDataString(settings.Project)}";
         var teamBase = string.IsNullOrWhiteSpace(settings.Team)
             ? projectBase
             : $"{projectBase}/{Uri.EscapeDataString(settings.Team)}";
 
-        var token = await tokenProvider.GetAccessTokenAsync(cancellationToken);
+        var authorization = await authenticator.GetAuthorizationAsync(settings, cancellationToken);
 
         // 1. クエリ実行
         var wiqlResponse = await SendAsync<WiqlResponse>(
             $"{teamBase}/_apis/wit/wiql?$top={Math.Clamp(top, 1, MaxResults)}&api-version={ApiVersion}",
             new { query = wiql },
-            token,
+            settings.AuthMethod,
+            authorization,
             cancellationToken);
 
         // 2. 表示順を保ったまま行を組み立てる（ツリー/リンクは親子関係も保持）
@@ -78,7 +78,8 @@ public sealed partial class WiqlClient(HttpClient httpClient, IAccessTokenProvid
             var batch = await SendAsync<WorkItemBatchResponse>(
                 $"{orgBase}/_apis/wit/workitemsbatch?api-version={ApiVersion}",
                 new { ids = chunk, fields = itemFields, errorPolicy = "omit" },
-                token,
+                settings.AuthMethod,
+                authorization,
                 cancellationToken);
 
             foreach (var item in batch.Value)
@@ -134,45 +135,25 @@ public sealed partial class WiqlClient(HttpClient httpClient, IAccessTokenProvid
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")]
     private static partial Regex IsoDateTime();
 
-    private async Task<T> SendAsync<T>(string url, object body, string token, CancellationToken cancellationToken)
+    private async Task<T> SendAsync<T>(
+        string url,
+        object body,
+        AuthMethod authMethod,
+        AuthenticationHeaderValue authorization,
+        CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = JsonContent.Create(body, options: JsonOptions),
         };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = authorization;
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         using var response = await httpClient.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            var text = await response.Content.ReadAsStringAsync(cancellationToken);
-            throw new AdoApiException(response.StatusCode, ExtractMessage(text) ?? response.ReasonPhrase ?? "Request failed", text);
-        }
-
-        // 認証が通らないと、ADO はエラーではなく 203 などでサインイン画面の HTML を返すことがある
-        if (response.StatusCode == HttpStatusCode.NonAuthoritativeInformation
-            || response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
-        {
-            var text = await response.Content.ReadAsStringAsync(cancellationToken);
-            throw new AdoApiException(response.StatusCode, "認証に失敗しました。サインインし直してください。", text);
-        }
+        await AdoResponse.EnsureJsonAsync(response, authMethod, cancellationToken);
 
         return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
                ?? throw new AdoApiException(response.StatusCode, "Empty response", null);
-    }
-
-    private static string? ExtractMessage(string body)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            return doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
     }
 
     // ---- REST DTOs ----

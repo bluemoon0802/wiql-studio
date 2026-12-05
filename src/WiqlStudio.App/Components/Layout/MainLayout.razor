@@ -1,6 +1,6 @@
 @inherits LayoutComponentBase
 @implements IDisposable
-@inject MsalTokenProvider Auth
+@inject AuthService Auth
 
 <div class="shell">
     <header class="topbar">
@@ -9,7 +9,7 @@
             <NavLink href="" Match="NavLinkMatch.All">クエリ</NavLink>
             <NavLink href="settings">設定</NavLink>
         </nav>
-        <span class="user">@(Auth.CurrentUser ?? "未サインイン")</span>
+        <span class="user">@Auth.StatusText</span>
     </header>
     <main class="content">
         @Body
@@ -17,9 +17,9 @@
 </div>
 
 @code {
-    protected override void OnInitialized() => Auth.AccountChanged += OnAccountChanged;
+    protected override void OnInitialized() => Auth.Changed += OnAccountChanged;
 
     private void OnAccountChanged() => InvokeAsync(StateHasChanged);
 
-    public void Dispose() => Auth.AccountChanged -= OnAccountChanged;
+    public void Dispose() => Auth.Changed -= OnAccountChanged;
 }
