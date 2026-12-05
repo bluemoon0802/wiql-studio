@@ -1,0 +1,103 @@
+@page "/settings"
+@inject SettingsStore Store
+@inject MsalTokenProvider Auth
+
+<h1>接続設定</h1>
+<p class="hint">ここで入力した値はこの PC にだけ保存されます。</p>
+
+<div class="form">
+    <label>
+        組織 URL
+        <input @bind="organizationUrl" placeholder="https://dev.azure.com/your-org" />
+    </label>
+    <label>
+        プロジェクト
+        <input @bind="project" placeholder="your-project" />
+    </label>
+    <label>
+        チーム（任意・@CurrentIteration を使う場合は必須）
+        <input @bind="team" placeholder="your-team" />
+    </label>
+    <label>
+        テナント ID
+        <input @bind="tenantId" placeholder="00000000-0000-0000-0000-000000000000 または contoso.onmicrosoft.com" />
+    </label>
+    <label>
+        クライアント ID（Entra に登録したアプリ）
+        <input @bind="clientId" placeholder="00000000-0000-0000-0000-000000000000" />
+    </label>
+</div>
+
+<div class="actions">
+    <button class="primary" @onclick="Save">保存</button>
+    <button @onclick="SignIn" disabled="@busy">サインインを試す</button>
+    @if (Auth.CurrentUser is not null)
+    {
+        <button @onclick="SignOut">サインアウト</button>
+    }
+</div>
+
+@if (message is not null)
+{
+    <p class="@(isError ? "error" : "ok")">@message</p>
+}
+
+@code {
+    private string organizationUrl = "";
+    private string project = "";
+    private string team = "";
+    private string tenantId = "";
+    private string clientId = "";
+    private string? message;
+    private bool isError;
+    private bool busy;
+
+    protected override void OnInitialized()
+    {
+        var s = Store.Load();
+        (organizationUrl, project, team, tenantId, clientId) = (s.OrganizationUrl, s.Project, s.Team ?? "", s.TenantId, s.ClientId);
+    }
+
+    private AdoConnectionSettings Current => new()
+    {
+        OrganizationUrl = organizationUrl,
+        Project = project,
+        Team = string.IsNullOrWhiteSpace(team) ? null : team,
+        TenantId = tenantId,
+        ClientId = clientId,
+    };
+
+    private void Save()
+    {
+        Store.Save(Current);
+        (message, isError) = Current.IsComplete
+            ? ("保存しました。", false)
+            : ("保存しました（未入力の項目があります）。", true);
+    }
+
+    private async Task SignIn()
+    {
+        busy = true;
+        message = null;
+        try
+        {
+            Store.Save(Current);
+            var user = await Auth.SignInAsync();
+            (message, isError) = ($"{user} としてサインインしました。", false);
+        }
+        catch (Exception ex)
+        {
+            (message, isError) = (ex.Message, true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task SignOut()
+    {
+        await Auth.SignOutAsync();
+        (message, isError) = ("サインアウトしました。", false);
+    }
+}
