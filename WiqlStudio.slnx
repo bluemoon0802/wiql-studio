@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WiqlStudio.App/WiqlStudio.App.csproj" />
+    <Project Path="src/WiqlStudio.Core/WiqlStudio.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WiqlStudio.Core.Tests/WiqlStudio.Core.Tests.csproj" />
+  </Folder>
+</Solution>

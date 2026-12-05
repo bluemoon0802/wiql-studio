@@ -1,0 +1,125 @@
+@page "/"
+@using System.Diagnostics
+@implements IDisposable
+@inject SettingsStore Store
+@inject WiqlClient Client
+@inject NavigationManager Nav
+
+<QueryEditor InitialText="@initialWiql" Running="@running" OnRun="Run" OnCancel="Cancel">
+    <Status>
+        @if (result is not null)
+        {
+            <span class="meta">@result.Rows.Count 件 · @result.QueryType · @elapsed.TotalSeconds.ToString("0.0") 秒</span>
+        }
+    </Status>
+</QueryEditor>
+
+@if (error is not null)
+{
+    <p class="error">@error</p>
+}
+
+@if (result is not null)
+{
+    <div class="grid">
+        <table>
+            <thead>
+                <tr>
+                    @foreach (var col in result.Columns)
+                    {
+                        <th title="@col.ReferenceName">@col.Name</th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @* 見えている行だけを描画する（数万行でも重くならない） *@
+                <Virtualize Items="@rowsWithDepth" Context="item" ItemSize="29" OverscanCount="20" SpacerElement="tr">
+                    <tr>
+                        @for (var i = 0; i < result.Columns.Count; i++)
+                        {
+                            var col = result.Columns[i];
+                            <td style="@(i == 0 && item.Depth > 0 ? $"padding-left:{8 + item.Depth * 20}px" : null)">@item.Row.Values[col.ReferenceName]</td>
+                        }
+                    </tr>
+                </Virtualize>
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private const string DefaultWiql = """
+        SELECT [System.Id], [System.WorkItemType], [System.Title], [System.State], [System.AssignedTo]
+        FROM WorkItems
+        WHERE [System.TeamProject] = @project
+          AND [System.AssignedTo] = @Me
+          AND [System.State] <> 'Closed'
+        ORDER BY [System.ChangedDate] DESC
+        """;
+
+    private string initialWiql = "";
+    private bool running;
+    private string? error;
+    private QueryResult? result;
+    private List<(QueryRow Row, int Depth)> rowsWithDepth = [];
+    private TimeSpan elapsed;
+    private CancellationTokenSource? cts;
+
+    protected override void OnInitialized()
+    {
+        if (!Store.Load().IsComplete)
+        {
+            Nav.NavigateTo("settings");
+            return;
+        }
+        initialWiql = string.IsNullOrWhiteSpace(Store.LastQuery) ? DefaultWiql : Store.LastQuery;
+    }
+
+    private async Task Run(string wiql)
+    {
+        if (running) return;
+        running = true;
+        error = null;
+        Store.LastQuery = wiql;
+        var runCts = cts = new CancellationTokenSource();
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            result = await Client.RunAsync(Store.Load(), wiql, cancellationToken: runCts.Token);
+            rowsWithDepth = WithDepth(result.Rows);
+        }
+        catch (Exception ex)
+        {
+            // 失敗したときは前回の結果を消し、今回のエラーだけを表示する
+            result = null;
+            rowsWithDepth = [];
+            // キャンセルを押していないのに中断された場合は、通信のタイムアウト
+            error = ErrorMessages.Describe(ex, runCts.IsCancellationRequested, "キャンセルしました。");
+        }
+        finally
+        {
+            elapsed = sw.Elapsed;
+            running = false;
+            cts = null;
+            runCts.Dispose();
+        }
+    }
+
+    private void Cancel() => cts?.Cancel();
+
+    public void Dispose() => cts?.Cancel();
+
+    /// <summary>ツリー/リンククエリの階層を字下げ用の深さに変換する。</summary>
+    private static List<(QueryRow, int)> WithDepth(IReadOnlyList<QueryRow> rows)
+    {
+        var depthById = new Dictionary<int, int>();
+        var list = new List<(QueryRow, int)>(rows.Count);
+        foreach (var row in rows)
+        {
+            var depth = row.ParentId is int p && depthById.TryGetValue(p, out var d) ? d + 1 : 0;
+            depthById.TryAdd(row.Id, depth);
+            list.Add((row, depth));
+        }
+        return list;
+    }
+}

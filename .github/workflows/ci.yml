@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core (build & test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet test tests/WiqlStudio.Core.Tests -c Release
+
+  app-windows:
+    name: App (Windows)
+    runs-on: windows-latest
+    needs: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet workload install maui
+      - run: dotnet build src/WiqlStudio.App -f net10.0-windows10.0.19041.0 -c Release
+
+  app-maccatalyst:
+    name: App (Mac Catalyst)
+    # MAUI ワークロードが要求する Xcode に合わせ、最新の macOS ランナーを使う
+    runs-on: macos-26
+    needs: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet workload install maui
+      # GitHub のランナーの Xcode が MAUI ワークロードの要求より古いことがあるため、
+      # CI ではリンカーを通さない Debug ビルドでコンパイル確認だけ行う。
+      # 配布用の Release ビルドは、ワークロードが要求する Xcode を入れた Mac で行うこと。
+      - run: dotnet build src/WiqlStudio.App -f net10.0-maccatalyst -c Debug -p:ValidateXcodeVersion=false -p:MtouchLink=SdkOnly

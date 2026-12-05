@@ -1,0 +1,327 @@
+@page "/settings"
+@implements IDisposable
+@inject SettingsStore Store
+@inject PatStore Pats
+@inject AuthService Auth
+@inject MsalTokenProvider Entra
+@inject AdoOrganizationClient Organization
+
+<h1>接続設定</h1>
+<p class="hint">ここで入力した値はこの PC にだけ保存されます。PAT は OS の安全な保存領域（Windows: DPAPI、Mac: キーチェーン）に保存します。</p>
+
+<div class="form">
+    <label>
+        組織 URL
+        <input @bind="organizationUrl" placeholder="https://dev.azure.com/your-org" />
+    </label>
+    <label>
+        プロジェクト
+        <input @bind="project" placeholder="your-project" />
+    </label>
+    <label>
+        チーム（任意・@@CurrentIteration を使う場合は必須）
+        <input @bind="team" placeholder="your-team" />
+    </label>
+</div>
+
+<h2>認証方式</h2>
+<div class="choices">
+    <label>
+        <input type="radio" name="auth-method" checked="@(authMethod == AuthMethod.Entra)" @onchange="() => SelectMethod(AuthMethod.Entra)" />
+        Microsoft Entra でサインイン（推奨）
+    </label>
+    <label>
+        <input type="radio" name="auth-method" checked="@(authMethod == AuthMethod.Pat)" @onchange="() => SelectMethod(AuthMethod.Pat)" />
+        個人用アクセス トークン（PAT）
+    </label>
+    <div>
+        <button @onclick="Detect" disabled="@busy">組織に合った方式を調べる</button>
+    </div>
+</div>
+
+@if (authMethod == AuthMethod.Entra)
+{
+    <p class="hint">
+        ブラウザが開くので、ふだん Azure DevOps に使っているアカウントでサインインします。
+        組織が Microsoft Entra に接続されている必要があります。初回は同意画面が表示されます。
+    </p>
+    @if (!EntraApp.HasDefaultClientId)
+    {
+        <p class="warn">このビルドには既定のクライアント ID が含まれていません。下の詳細設定で、Entra に登録したアプリのクライアント ID を入力してください。</p>
+    }
+    <details open="@(!EntraApp.HasDefaultClientId || !string.IsNullOrWhiteSpace(tenantId) || !string.IsNullOrWhiteSpace(clientId))">
+        <summary>詳細設定（組織で独自にアプリを登録した場合）</summary>
+        <div class="form">
+            <label>
+                テナント ID（空欄なら組織 URL から自動で判定）
+                <input @bind="tenantId" placeholder="00000000-0000-0000-0000-000000000000 または contoso.onmicrosoft.com" />
+            </label>
+            <label>
+                @ClientIdLabel
+                <input @bind="clientId" placeholder="00000000-0000-0000-0000-000000000000" />
+            </label>
+        </div>
+    </details>
+}
+else
+{
+    <div class="form">
+        <label>
+            PAT
+            <input type="password" autocomplete="off" @bind="patInput"
+                   placeholder="@(hasPat ? "保存済み（変更する場合のみ入力）" : "Azure DevOps で作成した PAT を貼り付け")" />
+        </label>
+    </div>
+    <div class="hint">
+        PAT は Azure DevOps の「User settings → Personal access tokens → New Token」で作成します。
+        <ul>
+            <li>Organization は <strong>この組織だけ</strong> を選ぶ（All accessible organizations のグローバル PAT は廃止され、使えません）</li>
+            <li>Scopes は Custom defined にして <strong>Work Items: Read</strong> だけにチェック</li>
+            <li>Expiration はできるだけ短くし、期限が切れたら作り直してここに入力し直す</li>
+        </ul>
+    </div>
+}
+
+<div class="actions">
+    <button class="primary" @onclick="Save" disabled="@busy">保存</button>
+    @if (testCts is null)
+    {
+        <button @onclick="Test" disabled="@busy">接続テスト</button>
+    }
+    else
+    {
+        <button @onclick="CancelTest">中止</button>
+        <span class="meta">@(authMethod == AuthMethod.Entra ? "ブラウザでサインインしてください…" : "接続しています…")</span>
+    }
+    @if (authMethod == AuthMethod.Entra && Entra.CurrentUser is not null)
+    {
+        <button @onclick="SignOut" disabled="@busy">サインアウト</button>
+    }
+    @if (authMethod == AuthMethod.Pat && hasPat)
+    {
+        <button @onclick="DeletePat" disabled="@busy">保存済みの PAT を削除</button>
+    }
+</div>
+
+@if (message is not null)
+{
+    <p class="@(isError ? "error" : "ok")">@message</p>
+}
+@if (problems.Count > 0)
+{
+    <ul class="error">
+        @foreach (var p in problems)
+        {
+            <li>@p</li>
+        }
+    </ul>
+}
+
+@code {
+    private string organizationUrl = "";
+    private string project = "";
+    private string team = "";
+    private AuthMethod authMethod = AuthMethod.Entra;
+    private string tenantId = "";
+    private string clientId = "";
+    private string patInput = "";
+    private bool hasPat;
+    private string? message;
+    private bool isError;
+    private bool busy;
+    private IReadOnlyList<string> problems = [];
+    private CancellationTokenSource? testCts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var s = Store.Load();
+        (organizationUrl, project, team, authMethod, tenantId, clientId) =
+            (s.OrganizationUrl, s.Project, s.Team ?? "", s.AuthMethod, s.TenantId, s.ClientId);
+        await RefreshHasPatAsync();
+    }
+
+    private static string ClientIdLabel => EntraApp.HasDefaultClientId
+        ? "クライアント ID（空欄ならアプリ既定の値を使用）"
+        : "クライアント ID（必須）";
+
+    private AdoConnectionSettings Current => new()
+    {
+        OrganizationUrl = organizationUrl,
+        Project = project,
+        Team = string.IsNullOrWhiteSpace(team) ? null : team,
+        AuthMethod = authMethod,
+        TenantId = tenantId,
+        ClientId = clientId,
+    };
+
+    private void SelectMethod(AuthMethod method)
+    {
+        authMethod = method;
+        message = null;
+        problems = [];
+    }
+
+    /// <summary>設定と（入力があれば）PAT を保存する。入力に問題がなければ true。</summary>
+    private async Task<bool> SaveCoreAsync()
+    {
+        var current = Current;
+        var previousOrganization = Store.Load().OrganizationBaseUrl;
+        Store.Save(current);
+        problems = current.Validate();
+
+        // 組織が変わったら、前の組織で確認した PAT のユーザー名は表示しない
+        if (!string.Equals(previousOrganization, current.OrganizationBaseUrl, StringComparison.OrdinalIgnoreCase))
+            Auth.PatUser = null;
+
+        if (current.ValidateOrganizationUrl() is null)
+        {
+            if (!string.IsNullOrWhiteSpace(patInput))
+            {
+                await Pats.SetAsync(current.OrganizationBaseUrl, patInput);
+                patInput = "";
+                Auth.PatUser = null;
+            }
+            await RefreshHasPatAsync();
+        }
+
+        Auth.NotifyChanged();
+        return problems.Count == 0;
+    }
+
+    private async Task Save()
+    {
+        await RunBusy(async () =>
+        {
+            var ok = await SaveCoreAsync();
+            (message, isError) = ok
+                ? ("保存しました。", false)
+                : ("保存しました。次の項目を確認してください。", true);
+        });
+    }
+
+    private async Task Detect()
+    {
+        await RunBusy(async () =>
+        {
+            problems = [];
+            if (Current.ValidateOrganizationUrl() is { } error)
+            {
+                (message, isError) = (error, true);
+                return;
+            }
+
+            var directory = await Organization.GetDirectoryAsync(Current.OrganizationBaseUrl);
+            if (!directory.IsKnown)
+            {
+                (message, isError) = ("組織の種類を判定できませんでした。組織 URL が正しいか確認してください。", true);
+            }
+            else if (directory.IsConnectedToEntra)
+            {
+                authMethod = AuthMethod.Entra;
+                (message, isError) = ($"この組織は Microsoft Entra に接続されています（テナント ID: {directory.TenantId}）。Entra でサインインできます。", false);
+            }
+            else
+            {
+                authMethod = AuthMethod.Pat;
+                (message, isError) = ("この組織は Microsoft Entra に接続されていないため、PAT を使います。", false);
+            }
+        });
+    }
+
+    private async Task Test()
+    {
+        // 二重実行を防ぐ。最初の await より前に状態を立てる
+        if (busy) return;
+        busy = true;
+        message = null;
+        var cts = testCts = new CancellationTokenSource();
+        try
+        {
+            if (!await SaveCoreAsync())
+            {
+                (message, isError) = ("接続テストの前に、次の項目を確認してください。", true);
+                return;
+            }
+
+            if (authMethod == AuthMethod.Pat && !hasPat)
+            {
+                (message, isError) = ("PAT を入力してください。", true);
+                return;
+            }
+
+            var settings = Current;
+            if (settings.AuthMethod == AuthMethod.Entra)
+                await Entra.SignInAsync(settings, cts.Token);
+
+            var user = await Organization.GetAuthenticatedUserAsync(settings, Auth, cts.Token);
+            if (settings.AuthMethod == AuthMethod.Pat)
+                Auth.PatUser = user;
+
+            (message, isError) = ($"{user} として Azure DevOps に接続できました。", false);
+        }
+        catch (Exception ex)
+        {
+            (message, isError) = (ErrorMessages.Describe(ex, cts.IsCancellationRequested, "接続テストを中止しました。"), true);
+        }
+        finally
+        {
+            if (testCts == cts)
+                testCts = null;
+            cts.Dispose();
+            busy = false;
+        }
+    }
+
+    private void CancelTest() => testCts?.Cancel();
+
+    public void Dispose() => testCts?.Cancel();
+
+    private async Task SignOut()
+    {
+        await Entra.SignOutAsync();
+        (message, isError) = ("サインアウトしました。", false);
+    }
+
+    private async Task DeletePat()
+    {
+        await RunBusy(async () =>
+        {
+            if (Current.ValidateOrganizationUrl() is null)
+                Pats.Remove(Current.OrganizationBaseUrl);
+            Auth.PatUser = null;
+            await RefreshHasPatAsync();
+            (message, isError) = ("保存済みの PAT を削除しました。", false);
+        });
+    }
+
+    private async Task RefreshHasPatAsync()
+    {
+        try
+        {
+            hasPat = Current.ValidateOrganizationUrl() is null
+                     && await Pats.GetAsync(Current.OrganizationBaseUrl) is not null;
+        }
+        catch (InvalidOperationException)
+        {
+            hasPat = false;
+        }
+    }
+
+    private async Task RunBusy(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            (message, isError) = (ErrorMessages.Describe(ex, cancelledByUser: false, ""), true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}
