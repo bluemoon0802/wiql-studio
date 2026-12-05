@@ -20,9 +20,27 @@ public sealed record AdoConnectionSettings
     /// <summary>Entra に登録したパブリッククライアントアプリのクライアント ID</summary>
     public string ClientId { get; init; } = "";
 
-    public bool IsComplete =>
-        Uri.TryCreate(OrganizationUrl, UriKind.Absolute, out _)
-        && !string.IsNullOrWhiteSpace(Project)
-        && !string.IsNullOrWhiteSpace(TenantId)
-        && !string.IsNullOrWhiteSpace(ClientId);
+    public bool IsComplete => Validate().Count == 0;
+
+    /// <summary>入力内容の問題点を、画面にそのまま出せる文言で返す。</summary>
+    public IReadOnlyList<string> Validate()
+    {
+        var errors = new List<string>();
+
+        if (string.IsNullOrWhiteSpace(OrganizationUrl))
+            errors.Add("組織 URL が未入力です。");
+        else if (!Uri.TryCreate(OrganizationUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            errors.Add("組織 URL の形式が正しくありません（例: https://dev.azure.com/your-org）。");
+
+        if (string.IsNullOrWhiteSpace(Project))
+            errors.Add("プロジェクトが未入力です。");
+        if (string.IsNullOrWhiteSpace(TenantId))
+            errors.Add("テナント ID が未入力です。");
+        if (string.IsNullOrWhiteSpace(ClientId))
+            errors.Add("クライアント ID が未入力です。");
+        else if (!Guid.TryParse(ClientId.Trim(), out _))
+            errors.Add("クライアント ID の形式が正しくありません（GUID を入力してください）。");
+
+        return errors;
+    }
 }
