@@ -1,0 +1,51 @@
+@*
+  WIQL の入力欄。入力のたびの再描画をこのコンポーネント内に閉じ込め、
+  親（結果グリッド）が 1 文字ごとに描き直されないようにする。
+*@
+
+<div class="editor">
+    <textarea @bind="text" @bind:event="oninput" @onkeydown="OnKeyDown" spellcheck="false"
+              placeholder="SELECT [System.Id], [System.Title] FROM WorkItems WHERE ..."></textarea>
+    <div class="actions">
+        @if (Running)
+        {
+            <button @onclick="OnCancel">キャンセル</button>
+            <span class="meta">実行中…</span>
+        }
+        else
+        {
+            <button class="primary" @onclick="RunAsync">実行 (Ctrl/⌘+Enter)</button>
+        }
+        @Status
+    </div>
+</div>
+
+@code {
+    /// <summary>最初に表示するクエリ（以降の入力内容はこのコンポーネントが保持する）</summary>
+    [Parameter] public string InitialText { get; set; } = "";
+
+    [Parameter] public bool Running { get; set; }
+
+    [Parameter] public EventCallback<string> OnRun { get; set; }
+
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    /// <summary>実行ボタンの横に出す件数などの表示</summary>
+    [Parameter] public RenderFragment? Status { get; set; }
+
+    private string text = "";
+
+    protected override void OnInitialized() => text = InitialText;
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey))
+            await RunAsync();
+    }
+
+    private async Task RunAsync()
+    {
+        if (!Running && !string.IsNullOrWhiteSpace(text))
+            await OnRun.InvokeAsync(text);
+    }
+}

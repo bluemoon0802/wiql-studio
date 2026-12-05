@@ -11,6 +11,9 @@ public sealed class MsalTokenProvider(SettingsStore settingsStore) : IAccessToke
 {
     private const string RedirectUri = "http://localhost";
 
+    /// <summary>ブラウザを閉じられた場合などに待ち続けないよう、対話サインインに上限を設ける</summary>
+    private static readonly TimeSpan InteractiveTimeout = TimeSpan.FromMinutes(3);
+
     private readonly SemaphoreSlim _lock = new(1, 1);
     private IPublicClientApplication? _app;
     private string? _appKey;
@@ -34,10 +37,18 @@ public sealed class MsalTokenProvider(SettingsStore settingsStore) : IAccessToke
 
     public async Task SignOutAsync()
     {
-        if (_app is null) return;
-        foreach (var account in await _app.GetAccountsAsync())
-            await _app.RemoveAsync(account);
-        SetUser(null);
+        await _lock.WaitAsync();
+        try
+        {
+            if (_app is null) return;
+            foreach (var account in await _app.GetAccountsAsync())
+                await _app.RemoveAsync(account);
+            SetUser(null);
+        }
+        finally
+        {
+            _lock.Release();
+        }
     }
 
     private async Task<AuthenticationResult> AcquireAsync(bool forceInteractive, CancellationToken cancellationToken)
@@ -66,14 +77,25 @@ public sealed class MsalTokenProvider(SettingsStore settingsStore) : IAccessToke
                 }
             }
 
-            var interactive = await MainThread.InvokeOnMainThreadAsync(() =>
-                app.AcquireTokenInteractive(scopes)
-                    .WithUseEmbeddedWebView(false)
-                    .WithPrompt(Prompt.SelectAccount)
-                    .ExecuteAsync(cancellationToken));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(InteractiveTimeout);
+            try
+            {
+                var interactive = await MainThread.InvokeOnMainThreadAsync(() =>
+                    app.AcquireTokenInteractive(scopes)
+                        .WithUseEmbeddedWebView(false)
+                        .WithPrompt(Prompt.SelectAccount)
+                        .ExecuteAsync(timeout.Token));
 
-            SetUser(interactive.Account.Username);
-            return interactive;
+                SetUser(interactive.Account.Username);
+                return interactive;
+            }
+            catch (Exception ex) when ((ex is OperationCanceledException or MsalClientException) && timeout.IsCancellationRequested)
+            {
+                // 利用者がキャンセルした場合はそのまま、上限時間を過ぎた場合はタイムアウトとして返す
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new TimeoutException("サインインが完了しなかったため中断しました。もう一度お試しください。", ex);
+            }
         }
         finally
         {

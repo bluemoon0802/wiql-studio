@@ -10,8 +10,6 @@ public sealed class SettingsStore
 {
     private const string Prefix = "wiqlstudio.";
 
-    public event Action? Changed;
-
     public AdoConnectionSettings Load() => new()
     {
         OrganizationUrl = Get(nameof(AdoConnectionSettings.OrganizationUrl)),
@@ -28,7 +26,6 @@ public sealed class SettingsStore
         Set(nameof(AdoConnectionSettings.Team), settings.Team?.Trim() ?? "");
         Set(nameof(AdoConnectionSettings.TenantId), settings.TenantId.Trim());
         Set(nameof(AdoConnectionSettings.ClientId), settings.ClientId.Trim());
-        Changed?.Invoke();
     }
 
     public string LastQuery

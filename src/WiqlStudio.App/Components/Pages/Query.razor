@@ -1,20 +1,18 @@
 @page "/"
 @using System.Diagnostics
+@implements IDisposable
 @inject SettingsStore Store
 @inject WiqlClient Client
 @inject NavigationManager Nav
 
-<div class="editor">
-    <textarea @bind="wiql" @bind:event="oninput" @onkeydown="OnKeyDown" spellcheck="false"
-              placeholder="SELECT [System.Id], [System.Title] FROM WorkItems WHERE ..."></textarea>
-    <div class="actions">
-        <button class="primary" @onclick="Run" disabled="@running">@(running ? "実行中…" : "実行 (Ctrl/⌘+Enter)")</button>
+<QueryEditor InitialText="@initialWiql" Running="@running" OnRun="Run" OnCancel="Cancel">
+    <Status>
         @if (result is not null)
         {
             <span class="meta">@result.Rows.Count 件 · @result.QueryType · @elapsed.TotalSeconds.ToString("0.0") 秒</span>
         }
-    </div>
-</div>
+    </Status>
+</QueryEditor>
 
 @if (error is not null)
 {
@@ -34,16 +32,16 @@
                 </tr>
             </thead>
             <tbody>
-                @foreach (var (row, depth) in rowsWithDepth)
-                {
+                @* 見えている行だけを描画する（数万行でも重くならない） *@
+                <Virtualize Items="@rowsWithDepth" Context="item" ItemSize="29" OverscanCount="20" SpacerElement="tr">
                     <tr>
                         @for (var i = 0; i < result.Columns.Count; i++)
                         {
                             var col = result.Columns[i];
-                            <td style="@(i == 0 && depth > 0 ? $"padding-left:{8 + depth * 20}px" : null)">@row.Values[col.ReferenceName]</td>
+                            <td style="@(i == 0 && item.Depth > 0 ? $"padding-left:{8 + item.Depth * 20}px" : null)">@item.Row.Values[col.ReferenceName]</td>
                         }
                     </tr>
-                }
+                </Virtualize>
             </tbody>
         </table>
     </div>
@@ -59,12 +57,13 @@
         ORDER BY [System.ChangedDate] DESC
         """;
 
-    private string wiql = "";
+    private string initialWiql = "";
     private bool running;
     private string? error;
     private QueryResult? result;
     private List<(QueryRow Row, int Depth)> rowsWithDepth = [];
     private TimeSpan elapsed;
+    private CancellationTokenSource? cts;
 
     protected override void OnInitialized()
     {
@@ -73,41 +72,46 @@
             Nav.NavigateTo("settings");
             return;
         }
-        wiql = string.IsNullOrWhiteSpace(Store.LastQuery) ? DefaultWiql : Store.LastQuery;
+        initialWiql = string.IsNullOrWhiteSpace(Store.LastQuery) ? DefaultWiql : Store.LastQuery;
     }
 
-    private async Task OnKeyDown(KeyboardEventArgs e)
+    private async Task Run(string wiql)
     {
-        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey))
-            await Run();
-    }
-
-    private async Task Run()
-    {
-        if (running || string.IsNullOrWhiteSpace(wiql)) return;
+        if (running) return;
         running = true;
         error = null;
         Store.LastQuery = wiql;
+        var runCts = cts = new CancellationTokenSource();
         var sw = Stopwatch.StartNew();
         try
         {
-            result = await Client.RunAsync(Store.Load(), wiql);
+            result = await Client.RunAsync(Store.Load(), wiql, cancellationToken: runCts.Token);
             rowsWithDepth = WithDepth(result.Rows);
-        }
-        catch (AdoApiException ex)
-        {
-            error = $"{(int)ex.StatusCode}: {ex.Message}";
         }
         catch (Exception ex)
         {
-            error = ex.Message;
+            // 失敗したときは前回の結果を消し、今回のエラーだけを表示する
+            result = null;
+            rowsWithDepth = [];
+            error = ex switch
+            {
+                OperationCanceledException => "キャンセルしました。",
+                AdoApiException api => $"{(int)api.StatusCode}: {api.Message}",
+                _ => ex.Message,
+            };
         }
         finally
         {
             elapsed = sw.Elapsed;
             running = false;
+            cts = null;
+            runCts.Dispose();
         }
     }
+
+    private void Cancel() => cts?.Cancel();
+
+    public void Dispose() => cts?.Cancel();
 
     /// <summary>ツリー/リンククエリの階層を字下げ用の深さに変換する。</summary>
     private static List<(QueryRow, int)> WithDepth(IReadOnlyList<QueryRow> rows)

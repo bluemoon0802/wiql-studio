@@ -1,4 +1,5 @@
 @page "/settings"
+@implements IDisposable
 @inject SettingsStore Store
 @inject MsalTokenProvider Auth
 
@@ -30,7 +31,15 @@
 
 <div class="actions">
     <button class="primary" @onclick="Save">保存</button>
-    <button @onclick="SignIn" disabled="@busy">サインインを試す</button>
+    @if (signInCts is null)
+    {
+        <button @onclick="SignIn">サインインを試す</button>
+    }
+    else
+    {
+        <button @onclick="CancelSignIn">サインインを中止</button>
+        <span class="meta">ブラウザでサインインしてください…</span>
+    }
     @if (Auth.CurrentUser is not null)
     {
         <button @onclick="SignOut">サインアウト</button>
@@ -41,6 +50,15 @@
 {
     <p class="@(isError ? "error" : "ok")">@message</p>
 }
+@if (problems.Count > 0)
+{
+    <ul class="error">
+        @foreach (var p in problems)
+        {
+            <li>@p</li>
+        }
+    </ul>
+}
 
 @code {
     private string organizationUrl = "";
@@ -50,11 +68,13 @@
     private string clientId = "";
     private string? message;
     private bool isError;
-    private bool busy;
+    private IReadOnlyList<string> problems = [];
+    private CancellationTokenSource? signInCts;
 
     protected override void OnInitialized()
     {
         var s = Store.Load();
+        problems = [];
         (organizationUrl, project, team, tenantId, clientId) = (s.OrganizationUrl, s.Project, s.Team ?? "", s.TenantId, s.ClientId);
     }
 
@@ -70,20 +90,32 @@
     private void Save()
     {
         Store.Save(Current);
-        (message, isError) = Current.IsComplete
+        problems = Current.Validate();
+        (message, isError) = problems.Count == 0
             ? ("保存しました。", false)
-            : ("保存しました（未入力の項目があります）。", true);
+            : ("保存しました。次の項目を確認してください。", true);
     }
 
     private async Task SignIn()
     {
-        busy = true;
         message = null;
+        Store.Save(Current);
+        problems = Current.Validate();
+        if (problems.Count > 0)
+        {
+            (message, isError) = ("サインインの前に、次の項目を確認してください。", true);
+            return;
+        }
+
+        var cts = signInCts = new CancellationTokenSource();
         try
         {
-            Store.Save(Current);
-            var user = await Auth.SignInAsync();
+            var user = await Auth.SignInAsync(cts.Token);
             (message, isError) = ($"{user} としてサインインしました。", false);
+        }
+        catch (OperationCanceledException)
+        {
+            (message, isError) = ("サインインを中止しました。", true);
         }
         catch (Exception ex)
         {
@@ -91,9 +123,14 @@
         }
         finally
         {
-            busy = false;
+            signInCts = null;
+            cts.Dispose();
         }
     }
+
+    private void CancelSignIn() => signInCts?.Cancel();
+
+    public void Dispose() => signInCts?.Cancel();
 
     private async Task SignOut()
     {
