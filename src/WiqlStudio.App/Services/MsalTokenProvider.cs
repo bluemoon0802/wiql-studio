@@ -24,6 +24,9 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
     private IPublicClientApplication? _app;
     private string? _appKey;
 
+    /// <summary>最後に対話サインインしたアカウント。キャッシュに複数あっても、このアカウントのトークンを使う</summary>
+    private string? _accountId;
+
     public event Action? AccountChanged;
 
     /// <summary>サインイン中のユーザー名（UPN）。未サインインなら null。</summary>
@@ -49,6 +52,7 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
             if (_app is null) return;
             foreach (var account in await _app.GetAccountsAsync())
                 await _app.RemoveAsync(account);
+            _accountId = null;
             SetUser(null);
         }
         finally
@@ -69,7 +73,10 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
 
             if (!forceInteractive)
             {
-                var account = (await app.GetAccountsAsync()).FirstOrDefault();
+                var accounts = (await app.GetAccountsAsync()).ToList();
+                var account = _accountId is null
+                    ? accounts.FirstOrDefault()
+                    : accounts.FirstOrDefault(a => a.HomeAccountId?.Identifier == _accountId);
                 if (account is not null)
                 {
                     try
@@ -95,6 +102,7 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
                         .WithPrompt(Prompt.SelectAccount)
                         .ExecuteAsync(timeout.Token));
 
+                _accountId = interactive.Account.HomeAccountId?.Identifier;
                 SetUser(interactive.Account.Username);
                 return interactive;
             }
@@ -178,6 +186,7 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
                 .WithRedirectUri(RedirectUri)
                 .Build();
             _appKey = key;
+            _accountId = null;
             SetUser(null);
         }
 

@@ -292,6 +292,45 @@ public class WiqlClientTests
         Assert.StartsWith("Basic ", handler.Requests[0].Authorization);
     }
 
+    [Fact]
+    public async Task AsOfQuery_FetchesFieldValuesAtTheSameTime()
+    {
+        var handler = new FakeHandler(req => req.RequestUri!.AbsoluteUri.Contains("/_apis/wit/wiql")
+            ? Json("""{ "queryType": "flat", "asOf": "2026-01-01T00:00:00Z", "columns": [ { "referenceName": "System.State", "name": "State" } ], "workItems": [ { "id": 1 } ] }""")
+            : Json("""{ "value": [ { "id": 1, "fields": { "System.State": "Active" } } ] }"""));
+
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
+        var result = await client.RunAsync(Settings, "SELECT [System.State] FROM WorkItems ASOF '2026-01-01'");
+
+        var batch = JsonDocument.Parse(handler.Requests[1].Body).RootElement;
+        Assert.Equal("2026-01-01T00:00:00Z", batch.GetProperty("asOf").GetString());
+        Assert.Equal("Active", result.Rows[0].Values["System.State"]);
+    }
+
+    [Fact]
+    public async Task WithoutAsOf_BatchRequestOmitsIt()
+    {
+        var handler = new FakeHandler(req => req.RequestUri!.AbsoluteUri.Contains("/_apis/wit/wiql")
+            ? Json("""{ "queryType": "flat", "columns": [ { "referenceName": "System.Id", "name": "ID" } ], "workItems": [ { "id": 1 } ] }""")
+            : Json("""{ "value": [] }"""));
+
+        var client = new WiqlClient(new HttpClient(handler), new FakeAuthenticator());
+        await client.RunAsync(Settings, "SELECT [System.Id] FROM WorkItems");
+
+        Assert.False(JsonDocument.Parse(handler.Requests[1].Body).RootElement.TryGetProperty("asOf", out _));
+    }
+
+    [Fact]
+    public void ErrorMessages_DistinguishUserCancelFromTimeout()
+    {
+        var timeout = new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout", new TimeoutException());
+
+        Assert.Equal("キャンセルしました。", ErrorMessages.Describe(new OperationCanceledException(), cancelledByUser: true, "キャンセルしました。"));
+        Assert.Equal(ErrorMessages.Timeout, ErrorMessages.Describe(timeout, cancelledByUser: false, "キャンセルしました。"));
+        Assert.Equal("400: bad", ErrorMessages.Describe(new AdoApiException(HttpStatusCode.BadRequest, "bad", null), false, ""));
+        Assert.StartsWith("Azure DevOps に接続できませんでした", ErrorMessages.Describe(new HttpRequestException("dns"), false, ""));
+    }
+
     private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),

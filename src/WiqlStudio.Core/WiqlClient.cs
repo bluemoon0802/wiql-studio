@@ -26,6 +26,8 @@ public sealed partial class WiqlClient(HttpClient httpClient, IAdoAuthenticator 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+        // asOf などの任意項目は、値がないときは送らない
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
     public async Task<QueryResult> RunAsync(
@@ -72,12 +74,13 @@ public sealed partial class WiqlClient(HttpClient httpClient, IAdoAuthenticator 
             .ToArray();
 
         // 3. 200 件ずつフィールド値を取得
+        //    ASOF クエリでは、その時点の値を取るため WIQL の結果の asOf をそのまま渡す
         var items = new Dictionary<int, Dictionary<string, JsonElement>>();
         foreach (var chunk in links.Select(l => l.Id).Distinct().Chunk(BatchSize))
         {
             var batch = await SendAsync<WorkItemBatchResponse>(
                 $"{orgBase}/_apis/wit/workitemsbatch?api-version={ApiVersion}",
-                new { ids = chunk, fields = itemFields, errorPolicy = "omit" },
+                new { ids = chunk, fields = itemFields, asOf = wiqlResponse.AsOf, errorPolicy = "omit" },
                 settings.AuthMethod,
                 authorization,
                 cancellationToken);
@@ -159,6 +162,7 @@ public sealed partial class WiqlClient(HttpClient httpClient, IAdoAuthenticator 
     // ---- REST DTOs ----
     private sealed record WiqlResponse(
         QueryType QueryType,
+        string? AsOf,
         List<WiqlColumn> Columns,
         List<WorkItemRef>? WorkItems,
         List<WorkItemLink>? WorkItemRelations);

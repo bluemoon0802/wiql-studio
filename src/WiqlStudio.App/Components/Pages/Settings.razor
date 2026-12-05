@@ -165,8 +165,13 @@ else
     private async Task<bool> SaveCoreAsync()
     {
         var current = Current;
+        var previousOrganization = Store.Load().OrganizationBaseUrl;
         Store.Save(current);
         problems = current.Validate();
+
+        // 組織が変わったら、前の組織で確認した PAT のユーザー名は表示しない
+        if (!string.Equals(previousOrganization, current.OrganizationBaseUrl, StringComparison.OrdinalIgnoreCase))
+            Auth.PatUser = null;
 
         if (current.ValidateOrganizationUrl() is null)
         {
@@ -225,7 +230,11 @@ else
 
     private async Task Test()
     {
+        // 二重実行を防ぐ。最初の await より前に状態を立てる
+        if (busy) return;
+        busy = true;
         message = null;
+        var cts = testCts = new CancellationTokenSource();
         try
         {
             if (!await SaveCoreAsync())
@@ -233,23 +242,14 @@ else
                 (message, isError) = ("接続テストの前に、次の項目を確認してください。", true);
                 return;
             }
-        }
-        catch (Exception ex)
-        {
-            (message, isError) = (ex.Message, true);
-            return;
-        }
 
-        if (authMethod == AuthMethod.Pat && !hasPat)
-        {
-            (message, isError) = ("PAT を入力してください。", true);
-            return;
-        }
+            if (authMethod == AuthMethod.Pat && !hasPat)
+            {
+                (message, isError) = ("PAT を入力してください。", true);
+                return;
+            }
 
-        var settings = Current;
-        var cts = testCts = new CancellationTokenSource();
-        try
-        {
+            var settings = Current;
             if (settings.AuthMethod == AuthMethod.Entra)
                 await Entra.SignInAsync(settings, cts.Token);
 
@@ -259,18 +259,16 @@ else
 
             (message, isError) = ($"{user} として Azure DevOps に接続できました。", false);
         }
-        catch (OperationCanceledException)
-        {
-            (message, isError) = ("接続テストを中止しました。", true);
-        }
         catch (Exception ex)
         {
-            (message, isError) = (ex.Message, true);
+            (message, isError) = (ErrorMessages.Describe(ex, cts.IsCancellationRequested, "接続テストを中止しました。"), true);
         }
         finally
         {
-            testCts = null;
+            if (testCts == cts)
+                testCts = null;
             cts.Dispose();
+            busy = false;
         }
     }
 
@@ -311,6 +309,7 @@ else
 
     private async Task RunBusy(Func<Task> action)
     {
+        if (busy) return;
         busy = true;
         try
         {
@@ -318,7 +317,7 @@ else
         }
         catch (Exception ex)
         {
-            (message, isError) = (ex.Message, true);
+            (message, isError) = (ErrorMessages.Describe(ex, cancelledByUser: false, ""), true);
         }
         finally
         {

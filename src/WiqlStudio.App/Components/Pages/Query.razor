@@ -93,12 +93,8 @@
             // 失敗したときは前回の結果を消し、今回のエラーだけを表示する
             result = null;
             rowsWithDepth = [];
-            error = ex switch
-            {
-                OperationCanceledException => "キャンセルしました。",
-                AdoApiException api => $"{(int)api.StatusCode}: {api.Message}",
-                _ => ex.Message,
-            };
+            // キャンセルを押していないのに中断された場合は、通信のタイムアウト
+            error = ErrorMessages.Describe(ex, runCts.IsCancellationRequested, "キャンセルしました。");
         }
         finally
         {
