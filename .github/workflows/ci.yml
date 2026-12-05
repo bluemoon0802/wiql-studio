@@ -53,4 +53,4 @@ jobs:
       # GitHub のランナーの Xcode が MAUI ワークロードの要求より古いことがあるため、
       # CI ではリンカーを通さない Debug ビルドでコンパイル確認だけ行う。
       # 配布用の Release ビルドは、ワークロードが要求する Xcode を入れた Mac で行うこと。
-      - run: dotnet build src/WiqlStudio.App -f net10.0-maccatalyst -c Debug -p:ValidateXcodeVersion=false
+      - run: dotnet build src/WiqlStudio.App -f net10.0-maccatalyst -c Debug -p:ValidateXcodeVersion=false -p:MtouchLink=SdkOnly
