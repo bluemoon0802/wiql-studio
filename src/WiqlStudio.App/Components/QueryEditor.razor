@@ -37,6 +37,13 @@
 
     protected override void OnInitialized() => text = InitialText;
 
+    /// <summary>保存済みクエリの読み込みなど、外部から入力内容を差し替える。</summary>
+    public void SetText(string value)
+    {
+        text = value;
+        StateHasChanged();
+    }
+
     private async Task OnKeyDown(KeyboardEventArgs e)
     {
         if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey))
