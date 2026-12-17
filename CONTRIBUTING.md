@@ -29,8 +29,11 @@
 
 このリポジトリは公開されています。次のものは **絶対にコミットしない** でください。
 
-- 組織 URL・プロジェクト名・テナント ID・クライアント ID など組織固有の値
+- 組織 URL・プロジェクト名・テナント ID・組織固有のクライアント ID など組織固有の値
   （アプリの設定画面で入力し、各 PC にのみ保存する設計です）
+  - 例外: 配布用に開発者が登録したマルチテナント アプリのクライアント ID
+    （`EntraApp.DefaultClientId`）は、シークレットを伴わない公開情報のため
+    コミットしてよい（README「配布用のアプリ登録」参照）
 - アクセストークン、PAT、証明書、署名用の鍵
 
 ## main の保護（リポジトリ管理者向け）
@@ -41,3 +44,8 @@ Settings → Rules → Rulesets で `main` に次のルールを設定します�
 - Require status checks to pass（`Core (build & test)`、`App (Windows)`、`App (Mac Catalyst)`）
 - Block force pushes
 - Restrict deletions
+
+## リリース
+
+バージョン付けの方針、リリース前チェックリスト、手順は
+[docs/releasing.md](docs/releasing.md) を参照してください。

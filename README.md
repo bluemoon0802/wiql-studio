@@ -11,6 +11,27 @@ WIQL を書いて実行すると、Boards のクエリ画面と同じ列・同�
 
 > 現在は試作段階です。サインインして WIQL を実行し、結果を表で表示するところまで実装しています。
 
+## ダウンロードと起動
+
+[GitHub Releases](https://github.com/bluemoon0802/wiql-studio/releases) から
+OS に合った zip をダウンロードします。
+
+- **Windows**: `wiql-studio-X.Y.Z-windows-x64.zip` を展開し、中の `.exe` ファイルを起動
+  （.NET の事前インストールは不要）
+- **Mac**: Apple Silicon は `wiql-studio-X.Y.Z-macos-arm64.zip`、
+  Intel は `wiql-studio-X.Y.Z-macos-x64.zip` を展開し、`.app` をアプリケーションフォルダへ移して起動
+
+現在はコード署名・公証を行っていないため、初回起動時に警告が出ます。
+
+- Windows（SmartScreen）: 「詳細情報」→「実行」
+- Mac（Gatekeeper）: アプリを右クリック（Control + クリック）→「開く」→「開く」。
+  それでも開けない場合は、ターミナルで
+  `xattr -dr com.apple.quarantine /Applications/<アプリ名>.app` を実行してから起動
+
+ダウンロードしたファイルの完全性は、Release に添付された `SHA256SUMS.txt` と
+照合できます。自動更新はないため、新しいバージョンは Releases から
+ダウンロードし直してください。
+
 ## 使い方
 
 ### 1. 接続先を入力する
@@ -106,4 +127,5 @@ dotnet build src/WiqlStudio.App -t:Run -f net10.0-windows10.0.19041.0
 dotnet build src/WiqlStudio.App -t:Run -f net10.0-maccatalyst
 ```
 
-設計は [docs/design.md](docs/design.md)、開発の進め方は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
+設計は [docs/design.md](docs/design.md)、開発の進め方は [CONTRIBUTING.md](CONTRIBUTING.md)、
+リリース手順は [docs/releasing.md](docs/releasing.md) を参照してください。
