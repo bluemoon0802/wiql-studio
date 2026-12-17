@@ -1,0 +1,50 @@
+@* 保存済みクエリのフォルダ階層。フォルダは開閉でき、クエリを選ぶと親へ通知する。 *@
+
+<ul class="saved-queries">
+    @foreach (var item in Items)
+    {
+        <li>
+            @if (item.IsFolder)
+            {
+                <button type="button" class="folder" @onclick="() => Toggle(item.Id)"
+                        aria-expanded="@(collapsed.Contains(item.Id) ? "false" : "true")">
+                    @(collapsed.Contains(item.Id) ? "▸" : "▾") @item.Name
+                </button>
+                @if (!collapsed.Contains(item.Id))
+                {
+                    @if (item.Children.Count > 0)
+                    {
+                        <SavedQueryTree Items="item.Children" Disabled="Disabled" OnSelect="OnSelect" />
+                    }
+                    else
+                    {
+                        <p class="meta empty">(空)</p>
+                    }
+                }
+            }
+            else
+            {
+                <button type="button" class="query" title="@item.Path" disabled="@(Disabled || item.IsInvalidSyntax)"
+                        @onclick="() => OnSelect.InvokeAsync(item)">
+                    @item.Name@(item.IsInvalidSyntax ? "（WIQL が無効）" : "")
+                </button>
+            }
+        </li>
+    }
+</ul>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SavedQueryItem> Items { get; set; } = [];
+
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public EventCallback<SavedQueryItem> OnSelect { get; set; }
+
+    private readonly HashSet<string> collapsed = [];
+
+    private void Toggle(string id)
+    {
+        if (!collapsed.Remove(id))
+            collapsed.Add(id);
+    }
+}

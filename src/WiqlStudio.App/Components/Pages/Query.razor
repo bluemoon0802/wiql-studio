@@ -4,10 +4,11 @@
 @implements IDisposable
 @inject SettingsStore Store
 @inject WiqlClient Client
+@inject SavedQueryClient SavedQueries
 @inject NavigationManager Nav
 @inject IFileSaver Saver
 
-<QueryEditor InitialText="@initialWiql" Running="@running" OnRun="Run" OnCancel="Cancel">
+<QueryEditor @ref="editor" InitialText="@initialWiql" Running="@running" OnRun="Run" OnCancel="Cancel">
     <Status>
         @if (result is not null)
         {
@@ -15,6 +16,30 @@
         }
     </Status>
 </QueryEditor>
+
+<div class="saved">
+    <div class="actions">
+        <button @onclick="LoadSavedQueries" disabled="@(running || loadingSaved)">
+            @(savedRoots is null ? "保存済みクエリを読み込む" : "保存済みクエリを再読み込み")
+        </button>
+        @if (loadingSaved)
+        {
+            <span class="meta">取得中…</span>
+        }
+        else if (selectedSaved is not null)
+        {
+            <span class="meta">選択中: @selectedSaved</span>
+        }
+    </div>
+    @if (savedError is not null)
+    {
+        <p class="error">@savedError</p>
+    }
+    @if (savedRoots is not null)
+    {
+        <SavedQueryTree Items="savedRoots" Disabled="@(running || loadingSaved)" OnSelect="SelectSavedQuery" />
+    }
+</div>
 
 @if (error is not null)
 {
@@ -81,6 +106,11 @@
     private List<(QueryRow Row, int Depth)> rowsWithDepth = [];
     private TimeSpan elapsed;
     private CancellationTokenSource? cts;
+    private QueryEditor? editor;
+    private IReadOnlyList<SavedQueryItem>? savedRoots;
+    private bool loadingSaved;
+    private string? savedError;
+    private string? selectedSaved;
 
     protected override void OnInitialized()
     {
@@ -124,6 +154,55 @@
     }
 
     private void Cancel() => cts?.Cancel();
+
+    private async Task LoadSavedQueries()
+    {
+        if (loadingSaved) return;
+        loadingSaved = true;
+        savedError = null;
+        try
+        {
+            savedRoots = await SavedQueries.ListAsync(Store.Load());
+        }
+        catch (Exception ex)
+        {
+            savedError = ErrorMessages.Describe(ex, cancelledByUser: false, "");
+        }
+        finally
+        {
+            loadingSaved = false;
+        }
+    }
+
+    private async Task SelectSavedQuery(SavedQueryItem item)
+    {
+        if (loadingSaved) return;
+        loadingSaved = true;
+        savedError = null;
+        try
+        {
+            // 一覧では WIQL が欠けることがあるため、選択したクエリを取り直す。
+            // 列・並び順は WIQL の SELECT / ORDER BY に含まれるので、実行結果にそのまま反映される。
+            var query = await SavedQueries.GetAsync(Store.Load(), item.Id);
+            if (string.IsNullOrWhiteSpace(query.Wiql))
+            {
+                savedError = $"「{query.Path}」の WIQL を取得できませんでした。";
+                return;
+            }
+            editor?.SetText(query.Wiql);
+            Store.LastQuery = query.Wiql;
+            selectedSaved = query.Path;
+            error = null;
+        }
+        catch (Exception ex)
+        {
+            savedError = ErrorMessages.Describe(ex, cancelledByUser: false, "");
+        }
+        finally
+        {
+            loadingSaved = false;
+        }
+    }
 
     private async Task ExportAsync(bool xlsx)
     {

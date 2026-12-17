@@ -31,6 +31,7 @@ src/
     IAdoAuthenticator    認証の抽象化（Authorization ヘッダーを返す。Core は MSAL を知らない）
     AdoOrganizationClient 組織のテナント判定（X-VSS-ResourceTenant）と接続テスト
     QueryResultExporter   結果の CSV / Excel (.xlsx) 書き出し
+    SavedQueryClient      保存済みクエリの一覧・個別取得（_apis/wit/queries）
   WiqlStudio.App/      … MAUI + Blazor Hybrid
     Services/AuthService        認証方式（Entra / PAT）の切り替え
     Services/MsalTokenProvider  MSAL によるサインインとトークン取得
@@ -124,9 +125,19 @@ tests/
 - 保存先は OS の保存ダイアログ（CommunityToolkit.Maui の FileSaver）で選ぶ。
   Mac はサンドボックスのため `com.apple.security.files.user-selected.read-write` を付ける
 
+## 保存済みクエリ
+
+- `GET {org}/{project}/_apis/wit/queries?$depth=2&$expand=all&api-version=7.1` で
+  個人（My Queries）／共有（Shared Queries）のルートとフォルダ階層を取得する。
+  保存済みクエリはプロジェクト単位なので、URL にチームは含めない
+- `$depth` は 1〜2 しか指定できないため、それより深いフォルダ
+  （`hasChildren` なのに `children` が空）はフォルダ単位で取得し直して補う
+- 選択時は `GET .../_apis/wit/queries/{id}?$expand=all` で取り直し、WIQL をエディタへ読み込む。
+  列・並び順は WIQL の `SELECT` / `ORDER BY` に含まれるため、実行結果にそのまま反映される
+- 認証は `IAdoAuthenticator` 経由で、Entra / PAT の両方で使える
+
 ## 今後の候補
 
 - トークンキャッシュの永続化
-- 保存済みクエリの一覧・読み込み（`_apis/wit/queries`）
 - WIQL エディタの強化（Monaco、フィールド名の補完 `_apis/wit/fields`）
 - 配布: Windows のコード署名、Mac の署名と公証、GitHub Releases での配布
