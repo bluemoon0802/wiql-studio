@@ -35,6 +35,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
     <PackageReference Include="Microsoft.Identity.Client" Version="4.74.0" />
+    <!-- 保存ダイアログ (FileSaver) 用。.NET 10 対応は 15.x 系 (17 以降は .NET 11 専用) -->
+    <PackageReference Include="CommunityToolkit.Maui" Version="15.0.1" />
   </ItemGroup>
 
   <ItemGroup>

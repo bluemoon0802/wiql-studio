@@ -1,3 +1,5 @@
+using CommunityToolkit.Maui;
+using CommunityToolkit.Maui.Storage;
 using Microsoft.Extensions.Logging;
 using WiqlStudio.App.Services;
 using WiqlStudio.Core;
@@ -9,7 +11,7 @@ public static class MauiProgram
     public static MauiApp CreateMauiApp()
     {
         var builder = MauiApp.CreateBuilder();
-        builder.UseMauiApp<App>();
+        builder.UseMauiApp<App>().UseMauiCommunityToolkit();
 
         builder.Services.AddMauiBlazorWebView();
 #if DEBUG
@@ -25,6 +27,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<AuthService>();
         builder.Services.AddSingleton<IAdoAuthenticator>(sp => sp.GetRequiredService<AuthService>());
         builder.Services.AddSingleton<WiqlClient>();
+        builder.Services.AddSingleton<IFileSaver>(FileSaver.Default);
 
         return builder.Build();
     }

@@ -5,6 +5,9 @@
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<!-- Azure DevOps / Entra への HTTPS 通信 -->
+	<!-- CSV / Excel の書き出しで、保存ダイアログで選んだファイルへ書く -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
 	<key>com.apple.security.network.client</key>
 	<true/>
 	<!-- MSAL がサインイン完了を http://localhost で受け取るためのループバック待ち受け -->
