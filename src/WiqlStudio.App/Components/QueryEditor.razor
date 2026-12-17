@@ -51,17 +51,39 @@
     /// <summary>実行ボタンの横に出す件数などの表示</summary>
     [Parameter] public RenderFragment? Status { get; set; }
 
+    /// <summary>フィールド補完の候補（未取得・取得失敗時は空で、キーワード／マクロ補完だけが効く）</summary>
+    [Parameter] public IReadOnlyList<WorkItemField>? Fields { get; set; }
+
     private string text = "";
     private bool useMonaco;
     private bool monacoReady;
     private string constructionValue = "";
     private StandaloneCodeEditor? monacoEditor;
     private CancellationTokenSource? initTimeoutCts;
+    private IReadOnlyList<WorkItemField>? sentFields;
 
     protected override void OnInitialized() => text = InitialText;
 
+    protected override async Task OnParametersSetAsync() => await PushFieldsAsync();
+
+    /// <summary>補完候補を JS 側へ渡す。失敗しても入力自体には影響しない。</summary>
+    private async Task PushFieldsAsync()
+    {
+        if (Fields is null || ReferenceEquals(Fields, sentFields)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("wiqlEditor.setFields", Fields);
+            sentFields = Fields;
+        }
+        catch (Exception)
+        {
+            // wiql-language.js 未読み込み等。次回のパラメータ更新で再試行される
+        }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        await PushFieldsAsync();
         if (!firstRender) return;
 
         // まずテキスト入力で表示し、Monaco が使えると確認できてから切り替える。

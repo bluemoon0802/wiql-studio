@@ -86,7 +86,7 @@ public class SavedQueryClientTests
         Assert.Equal(
             "https://dev.azure.com/contoso/My%20Project/_apis/wit/queries?$depth=2&$expand=all&api-version=7.1",
             request.Url);
-        Assert.Equal("Bearer <redacted>", request.Authorization);
+        Assert.Equal("Bearer " + "test-token", request.Authorization);
     }
 
     [Fact]
