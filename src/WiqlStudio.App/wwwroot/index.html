@@ -16,6 +16,13 @@
         <a class="dismiss">×</a>
     </div>
 
+    <!-- Monaco Editor（BlazorMonaco パッケージ同梱のアセット。CDN は使わない）。
+         Blazor のスクリプトより前に読み込む必要がある -->
+    <script src="_content/BlazorMonaco/jsInterop.js"></script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/loader.js"></script>
+    <script src="_content/BlazorMonaco/lib/monaco-editor/min/vs/editor/editor.main.js"></script>
+    <script src="js/wiql-language.js"></script>
+
     <script src="_framework/blazor.webview.js" autostart="false"></script>
 </body>
 </html>

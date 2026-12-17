@@ -142,7 +142,22 @@ tests/
   列・並び順は WIQL の `SELECT` / `ORDER BY` に含まれるため、実行結果にそのまま反映される
 - 認証は `IAdoAuthenticator` 経由で、Entra / PAT の両方で使える
 
+## WIQL エディタ
+
+- Monaco Editor を BlazorMonaco（NuGet）経由で組み込む。アセットはパッケージの
+  静的ファイルとしてアプリに同梱され、CDN には依存しない（オフラインで使える）。
+  代わりにアプリのサイズは Monaco のアセット分（約 16 MB）増える。
+  リポジトリ自体にアセットは置かない
+- WIQL の言語定義（Monarch）は `wwwroot/js/wiql-language.js` で登録する。
+  キーワード、フィールド参照 `[System.Title]`、マクロ `@Me`、文字列、数値を色分けする
+- 実行は Ctrl+Enter（Mac は ⌘+Enter。Monaco の `KeyMod.CtrlCmd` が OS ごとに切り替わる）
+- フォールバック: まず通常のテキスト入力で表示し、Monaco と言語定義の両方が
+  使えると確認できてから切り替える。読み込み失敗・初期化タイムアウト（8 秒）の
+  場合はテキスト入力のまま（または戻して）クエリを書けるようにする
+- ライセンス表記は [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)
+  （Monaco Editor / BlazorMonaco とも MIT）
+
 ## 今後の候補
 
-- WIQL エディタの強化（Monaco、フィールド名の補完 `_apis/wit/fields`）
+- WIQL エディタの強化（フィールド名の補完 `_apis/wit/fields`）
 - 配布: Windows のコード署名、Mac の署名と公証、GitHub Releases での配布
