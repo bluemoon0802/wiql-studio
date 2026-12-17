@@ -56,6 +56,9 @@ PAT は OS の安全な保存領域（Windows: DPAPI、Mac: キーチェーン�
 ### 3. クエリを書いて実行する
 
 クエリ画面で WIQL を入力し、**Ctrl+Enter（Mac は ⌘+Enter）** で実行します。
+入力欄は Monaco Editor で、キーワード・フィールド参照 `[System.Title]`・
+マクロ `@Me` などが色分け表示されます（エディタのアセットはアプリに同梱されており、
+オフラインでも使えます）。
 
 Boards に保存済みのクエリも使えます。「保存済みクエリを読み込む」を押すと
 個人（My Queries）／共有（Shared Queries）のフォルダ階層が表示され、

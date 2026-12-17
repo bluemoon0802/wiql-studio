@@ -1,11 +1,29 @@
 @*
-  WIQL の入力欄。入力のたびの再描画をこのコンポーネント内に閉じ込め、
+  WIQL の入力欄。Monaco Editor（BlazorMonaco 経由でアプリに同梱、CDN 不使用）で
+  シンタックスハイライト付きに編集できる。
+  Monaco の読み込み・初期化に失敗した場合は通常のテキスト入力へ切り替え、
+  クエリ入力自体が使えなくなることはない。
+  入力のたびの再描画をこのコンポーネント内に閉じ込め、
   親（結果グリッド）が 1 文字ごとに描き直されないようにする。
 *@
+@using BlazorMonaco
+@using BlazorMonaco.Editor
+@implements IDisposable
+@inject IJSRuntime JS
 
 <div class="editor">
-    <textarea @bind="text" @bind:event="oninput" @onkeydown="OnKeyDown" spellcheck="false"
-              placeholder="SELECT [System.Id], [System.Title] FROM WorkItems WHERE ..."></textarea>
+    @if (useMonaco)
+    {
+        <StandaloneCodeEditor @ref="monacoEditor" Id="wiql-editor" CssClass="wiql-monaco"
+                              ConstructionOptions="ConstructionOptions"
+                              OnDidInit="OnMonacoInit"
+                              OnDidChangeModelContent="OnMonacoChanged" />
+    }
+    else
+    {
+        <textarea @bind="text" @bind:event="oninput" @onkeydown="OnKeyDown" spellcheck="false"
+                  placeholder="SELECT [System.Id], [System.Title] FROM WorkItems WHERE ..."></textarea>
+    }
     <div class="actions">
         @if (Running)
         {
@@ -34,14 +52,123 @@
     [Parameter] public RenderFragment? Status { get; set; }
 
     private string text = "";
+    private bool useMonaco;
+    private bool monacoReady;
+    private string constructionValue = "";
+    private StandaloneCodeEditor? monacoEditor;
+    private CancellationTokenSource? initTimeoutCts;
 
     protected override void OnInitialized() => text = InitialText;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        // まずテキスト入力で表示し、Monaco が使えると確認できてから切り替える。
+        // アセットの読み込みに失敗していても入力欄はそのまま使える。
+        bool available;
+        try
+        {
+            available = await JS.InvokeAsync<bool>("wiqlEditor.isAvailable");
+        }
+        catch (Exception)
+        {
+            // wiql-language.js 自体が読み込めていない等。テキスト入力のままにする。
+            return;
+        }
+        if (!available) return;
+
+        useMonaco = true;
+        StateHasChanged();
+        _ = FallbackIfNotInitializedAsync();
+    }
+
+    private StandaloneEditorConstructionOptions ConstructionOptions(StandaloneCodeEditor editor)
+    {
+        constructionValue = text;
+        return new StandaloneEditorConstructionOptions
+        {
+            Language = "wiql",
+            Theme = "wiql-light",
+            Value = text,
+            AutomaticLayout = true,
+            FontSize = 13,
+            FontFamily = "\"Cascadia Code\", Menlo, Consolas, monospace",
+            WordWrap = "on",
+            ScrollBeyondLastLine = false,
+            LineNumbers = "on",
+            TabSize = 2,
+            Minimap = new EditorMinimapOptions { Enabled = false },
+            Placeholder = "SELECT [System.Id], [System.Title] FROM WorkItems WHERE ...",
+        };
+    }
+
+    private async Task OnMonacoInit()
+    {
+        monacoReady = true;
+        initTimeoutCts?.Cancel();
+        if (monacoEditor is null) return;
+
+        // Ctrl+Enter（Mac は ⌘+Enter）。KeyMod.CtrlCmd は OS ごとに
+        // Windows では Ctrl、Mac では Cmd になる。
+        await monacoEditor.AddCommand(
+            (int)KeyMod.CtrlCmd | (int)KeyCode.Enter,
+            args => { _ = InvokeAsync(RunAsync); });
+
+        // 初期化前に保存済みクエリの読み込みなどで差し替えられていたら反映する
+        if (text != constructionValue)
+            await monacoEditor.SetValue(text);
+    }
+
+    private async Task OnMonacoChanged(ModelContentChangedEvent _)
+    {
+        // フォールバック時や実行ボタンから参照できるよう、入力内容を保持しておく
+        if (monacoEditor is not null)
+            text = await monacoEditor.GetValue();
+    }
+
+    /// <summary>Monaco が初期化しなかったらテキスト入力へ戻す。</summary>
+    private async Task FallbackIfNotInitializedAsync()
+    {
+        initTimeoutCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8), initTimeoutCts.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+        if (monacoReady) return;
+
+        useMonaco = false;
+        await InvokeAsync(StateHasChanged);
+    }
 
     /// <summary>保存済みクエリの読み込みなど、外部から入力内容を差し替える。</summary>
     public void SetText(string value)
     {
         text = value;
+        if (useMonaco && monacoReady && monacoEditor is not null)
+        {
+            // 失敗しても text は保持されているので、初期化完了時か
+            // フォールバック時のテキスト入力に反映される
+            _ = SetMonacoValueAsync(value);
+        }
         StateHasChanged();
+    }
+
+    private async Task SetMonacoValueAsync(string value)
+    {
+        try
+        {
+            if (monacoEditor is not null)
+                await monacoEditor.SetValue(value);
+        }
+        catch (Exception)
+        {
+            // 上記のとおり text 側に保持済み
+        }
     }
 
     private async Task OnKeyDown(KeyboardEventArgs e)
@@ -52,7 +179,21 @@
 
     private async Task RunAsync()
     {
-        if (!Running && !string.IsNullOrWhiteSpace(text))
+        if (Running) return;
+        if (useMonaco && monacoReady && monacoEditor is not null)
+        {
+            try
+            {
+                text = await monacoEditor.GetValue();
+            }
+            catch (Exception)
+            {
+                // 取得に失敗したら保持している入力内容で実行する
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(text))
             await OnRun.InvokeAsync(text);
     }
+
+    public void Dispose() => initTimeoutCts?.Cancel();
 }
