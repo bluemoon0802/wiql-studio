@@ -103,6 +103,15 @@ else
     }
 </div>
 
+@if (authMethod == AuthMethod.Entra && Entra.CurrentUser is not null)
+{
+    <p class="meta">
+        @(Entra.IsTokenCachePersistent
+            ? "サインイン状態はこの端末に保存されるため、次回起動時は再サインイン不要です。"
+            : "サインイン状態をこの端末に保存できないため、次回起動時に再サインインが必要です。")
+    </p>
+}
+
 @if (message is not null)
 {
     <p class="@(isError ? "error" : "ok")">@message</p>

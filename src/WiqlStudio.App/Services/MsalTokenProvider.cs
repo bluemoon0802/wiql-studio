@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Identity.Client;
+using Microsoft.Identity.Client.Extensions.Msal;
 using WiqlStudio.Core;
 
 namespace WiqlStudio.App.Services;
@@ -13,6 +14,13 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
 {
     private const string RedirectUri = "http://localhost";
 
+    /// <summary>トークンキャッシュのファイル名（アプリのデータフォルダ内。Windows では DPAPI で暗号化される）</summary>
+    private const string CacheFileName = "msal-token-cache.bin";
+
+    /// <summary>Mac キーチェーンのサービス名・アカウント名（アプリ ID に合わせる）</summary>
+    private const string MacKeyChainService = "io.github.bluemoon0802.wiqlstudio";
+    private const string MacKeyChainAccount = "msal-token-cache";
+
     /// <summary>テナントを判定できなかったときの Authority（職場・学校アカウントならどのテナントでも可）</summary>
     private const string FallbackTenant = "organizations";
 
@@ -22,6 +30,7 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly ConcurrentDictionary<string, OrganizationDirectory> _directories = new(StringComparer.OrdinalIgnoreCase);
     private IPublicClientApplication? _app;
+    private MsalCacheHelper? _cacheHelper;
     private string? _appKey;
 
     /// <summary>最後に対話サインインしたアカウント。キャッシュに複数あっても、このアカウントのトークンを使う</summary>
@@ -31,6 +40,12 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
 
     /// <summary>サインイン中のユーザー名（UPN）。未サインインなら null。</summary>
     public string? CurrentUser { get; private set; }
+
+    /// <summary>
+    /// トークンキャッシュを端末に永続化できているか。
+    /// false の場合はメモリのみで、アプリを再起動すると再サインインが必要になる。
+    /// </summary>
+    public bool IsTokenCachePersistent { get; private set; }
 
     public async Task<string> GetAccessTokenAsync(AdoConnectionSettings settings, CancellationToken cancellationToken = default)
     {
@@ -68,7 +83,7 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
         await _lock.WaitAsync(cancellationToken);
         try
         {
-            var app = GetOrCreateApp(tenant, clientId);
+            var app = await GetOrCreateAppAsync(tenant, clientId);
             var scopes = AzureDevOpsResource.DefaultScopes;
 
             if (!forceInteractive)
@@ -174,9 +189,10 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
         return directory;
     }
 
-    private IPublicClientApplication GetOrCreateApp(string tenant, string clientId)
+    private async Task<IPublicClientApplication> GetOrCreateAppAsync(string tenant, string clientId)
     {
-        // テナントやクライアント ID が変わったら作り直す（トークンキャッシュもリセットされる）
+        // テナントやクライアント ID が変わったら作り直す。
+        // 永続化されたトークンキャッシュはクライアント ID ごとに MSAL が振り分けるため共有してよい
         var key = $"{tenant}|{clientId}";
         if (_app is null || _appKey != key)
         {
@@ -188,9 +204,40 @@ public sealed class MsalTokenProvider(AdoOrganizationClient organizationClient)
             _appKey = key;
             _accountId = null;
             SetUser(null);
+            await TryRegisterPersistentCacheAsync(_app);
         }
 
         return _app;
+    }
+
+    /// <summary>
+    /// トークンキャッシュを端末に永続化する（Windows: DPAPI で暗号化したファイル、Mac: キーチェーン）。
+    /// アプリを再起動してもサインイン状態を維持できるようにするためのもので、
+    /// 永続化に失敗してもサインイン自体は壊さず、従来どおりメモリのみのキャッシュで続行する。
+    /// </summary>
+    private async Task TryRegisterPersistentCacheAsync(IPublicClientApplication app)
+    {
+        try
+        {
+            Directory.CreateDirectory(FileSystem.AppDataDirectory);
+            var storageProperties = new StorageCreationPropertiesBuilder(CacheFileName, FileSystem.AppDataDirectory)
+                .WithMacKeyChain(MacKeyChainService, MacKeyChainAccount)
+                .Build();
+            // テナント変更などでアプリを作り直しても、保存先への監視を増やさないよう使い回す
+            _cacheHelper ??= await MsalCacheHelper.CreateAsync(storageProperties);
+
+            // 保存先に実際に書けるか先に確かめる。書けないまま登録すると
+            // トークン取得のたびに失敗しうるため、その場合は登録せずメモリのみにする
+            _cacheHelper.VerifyPersistence();
+            _cacheHelper.RegisterCache(app.UserTokenCache);
+            IsTokenCachePersistent = true;
+        }
+        catch (Exception)
+        {
+            // キーチェーンへのアクセス拒否・保存先の権限不足など。
+            // 永続化できないだけなので、サインインはメモリキャッシュで続行する
+            IsTokenCachePersistent = false;
+        }
     }
 
     /// <summary>よくある Entra のエラーを、利用者が次に何をすればよいか分かる文言にする。</summary>
