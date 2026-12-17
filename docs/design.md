@@ -169,4 +169,7 @@ tests/
 - 認証は `IAdoAuthenticator` 経由で、Entra / PAT の両方で使える
 
 ## 今後の候補
-- 配布: Windows のコード署名、Mac の署名と公証、GitHub Releases での配布
+- 配布: GitHub Releases での配布手順は [releasing.md](releasing.md) に整備済み
+  （タグ `vX.Y.Z` で Windows / Mac 成果物をビルドし下書き Release を作る
+  ワークフロー。ファイル配置は管理者のブラウザ経由コミット待ち）。
+  Windows のコード署名、Mac の署名と公証は未実施で、証明書・費用の判断待ち
