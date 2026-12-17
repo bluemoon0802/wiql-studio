@@ -1,9 +1,11 @@
 @page "/"
 @using System.Diagnostics
+@using CommunityToolkit.Maui.Storage
 @implements IDisposable
 @inject SettingsStore Store
 @inject WiqlClient Client
 @inject NavigationManager Nav
+@inject IFileSaver Saver
 
 <QueryEditor InitialText="@initialWiql" Running="@running" OnRun="Run" OnCancel="Cancel">
     <Status>
@@ -19,8 +21,21 @@
     <p class="error">@error</p>
 }
 
+@if (exportMessage is not null)
+{
+    <p class="ok">@exportMessage</p>
+}
+
 @if (result is not null)
 {
+    <div class="actions">
+        <button @onclick="() => ExportAsync(xlsx: false)" disabled="@(running || exporting)">CSV へ書き出す</button>
+        <button @onclick="() => ExportAsync(xlsx: true)" disabled="@(running || exporting)">Excel へ書き出す</button>
+        @if (exporting)
+        {
+            <span class="meta">書き出し中…</span>
+        }
+    </div>
     <div class="grid">
         <table>
             <thead>
@@ -59,7 +74,9 @@
 
     private string initialWiql = "";
     private bool running;
+    private bool exporting;
     private string? error;
+    private string? exportMessage;
     private QueryResult? result;
     private List<(QueryRow Row, int Depth)> rowsWithDepth = [];
     private TimeSpan elapsed;
@@ -80,6 +97,7 @@
         if (running) return;
         running = true;
         error = null;
+        exportMessage = null;
         Store.LastQuery = wiql;
         var runCts = cts = new CancellationTokenSource();
         var sw = Stopwatch.StartNew();
@@ -106,6 +124,40 @@
     }
 
     private void Cancel() => cts?.Cancel();
+
+    private async Task ExportAsync(bool xlsx)
+    {
+        if (result is null || exporting) return;
+        var snapshot = result;
+        exporting = true;
+        error = null;
+        exportMessage = null;
+        try
+        {
+            // 上限 20,000 件でも数 MB 程度なので、メモリ上で組み立てて保存ダイアログへ渡す
+            using var stream = new MemoryStream();
+            if (xlsx)
+                await QueryResultExporter.WriteXlsxAsync(stream, snapshot);
+            else
+                await QueryResultExporter.WriteCsvAsync(stream, snapshot);
+            stream.Position = 0;
+
+            var fileName = $"wiql-result-{DateTime.Now:yyyyMMdd-HHmmss}.{(xlsx ? "xlsx" : "csv")}";
+            var saved = await Saver.SaveAsync(fileName, stream, CancellationToken.None);
+            if (saved.IsSuccessful)
+                exportMessage = $"保存しました: {saved.FilePath}";
+            else if (!saved.IsCancelled)
+                error = $"保存に失敗しました: {saved.Exception?.Message}";
+        }
+        catch (Exception ex)
+        {
+            error = $"書き出しに失敗しました: {ex.Message}";
+        }
+        finally
+        {
+            exporting = false;
+        }
+    }
 
     public void Dispose() => cts?.Cancel();
 

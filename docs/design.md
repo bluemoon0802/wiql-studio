@@ -30,6 +30,7 @@ src/
     WiqlClient           WIQL 実行 → workitemsbatch で値取得 → 表形式に整形
     IAdoAuthenticator    認証の抽象化（Authorization ヘッダーを返す。Core は MSAL を知らない）
     AdoOrganizationClient 組織のテナント判定（X-VSS-ResourceTenant）と接続テスト
+    QueryResultExporter   結果の CSV / Excel (.xlsx) 書き出し
   WiqlStudio.App/      … MAUI + Blazor Hybrid
     Services/AuthService        認証方式（Entra / PAT）の切り替え
     Services/MsalTokenProvider  MSAL によるサインインとトークン取得
@@ -112,10 +113,20 @@ tests/
 - [ ] 条件付きアクセス（デバイス準拠・MFA）がある環境でサインインできる
 - [ ] 保存済みクエリと同じ WIQL で、Boards の画面と同じ結果になる（flat / tree）
 
+## 結果の書き出し
+
+- CSV: UTF-8 BOM 付き（Excel で文字化けしない）。カンマ・引用符・改行を含む値は引用符で囲み、
+  数式として解釈される先頭文字（`=` など）はシングルクォートを付けて文字列化する
+- Excel (.xlsx): 外部ライブラリに依存せず OpenXML を直接生成する。セルはすべて文字列で、
+  画面表示と同じ内容にする（数値・日時への型変換は表示が変わるおそれがあるため行わない）
+- ツリー/リンククエリでは先頭に「階層」列（深さ 0 始まり）を足す。
+  値に字下げ空白を混ぜるより、集計・再利用しやすいため
+- 保存先は OS の保存ダイアログ（CommunityToolkit.Maui の FileSaver）で選ぶ。
+  Mac はサンドボックスのため `com.apple.security.files.user-selected.read-write` を付ける
+
 ## 今後の候補
 
 - トークンキャッシュの永続化
 - 保存済みクエリの一覧・読み込み（`_apis/wit/queries`）
 - WIQL エディタの強化（Monaco、フィールド名の補完 `_apis/wit/fields`）
-- CSV / Excel への書き出し
 - 配布: Windows のコード署名、Mac の署名と公証、GitHub Releases での配布
