@@ -1,0 +1,173 @@
+name: Release
+
+# vX.Y.Z 形式のタグを push すると、Windows / Mac の成果物をビルドして
+# GitHub Releases に添付する。手順とチェックリストは docs/releasing.md。
+# workflow_dispatch は成果物ビルドの確認用（Release は作らない）。
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Core (build & test)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Resolve and validate version
+        id: version
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag must be vX.Y.Z (got: $GITHUB_REF_NAME)"
+              exit 1
+            fi
+            # main に取り込まれていないコミットからのリリースを防ぐ
+            git fetch origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::Tagged commit is not on main"
+              exit 1
+            fi
+          else
+            # 手動実行はビルド確認用。csproj の ApplicationDisplayVersion を使う
+            version="$(grep -o '<ApplicationDisplayVersion>[^<]*' src/WiqlStudio.App/WiqlStudio.App.csproj | sed 's/<ApplicationDisplayVersion>//')"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+      - name: Warn if EntraApp.DefaultClientId is empty
+        shell: bash
+        run: |
+          if grep -q 'DefaultClientId = ""' src/WiqlStudio.App/Services/EntraApp.cs; then
+            echo "::warning::EntraApp.DefaultClientId is empty. Entra sign-in will require users to enter a client ID in settings. See docs/releasing.md checklist."
+          fi
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet test tests/WiqlStudio.Core.Tests -c Release
+
+  windows:
+    name: App (Windows)
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet workload install maui
+      # WindowsPackageType=None（csproj 設定）の unpackaged exe を、
+      # ランタイム同梱（self-contained）で publish する。
+      # コード署名は #15 で判断するまで行わない（SmartScreen の警告が出る）。
+      - name: Publish
+        shell: pwsh
+        run: |
+          dotnet publish src/WiqlStudio.App -f net10.0-windows10.0.19041.0 -c Release `
+            -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true `
+            -p:ApplicationDisplayVersion=${{ needs.test.outputs.version }} `
+            -p:ApplicationVersion=${{ github.run_number }} `
+            -o publish/windows
+      - name: Zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish/windows/* `
+            -DestinationPath "wiql-studio-${{ needs.test.outputs.version }}-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: wiql-studio-*-windows-x64.zip
+          if-no-files-found: error
+
+  mac:
+    name: App (Mac Catalyst ${{ matrix.rid }})
+    # MAUI ワークロードが要求する Xcode に合わせ、CI と同じく最新の macOS ランナーを使う
+    runs-on: macos-26
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [maccatalyst-arm64, maccatalyst-x64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet workload install maui
+      # 署名・公証は #16 で判断するまで行わない（Gatekeeper の警告が出る）。
+      # CI では Xcode バージョンの都合で Debug ビルドに留めているため、
+      # Release publish がランナーで通るかは初回タグで要確認（docs/releasing.md）。
+      - name: Publish
+        shell: bash
+        run: |
+          dotnet publish src/WiqlStudio.App -f net10.0-maccatalyst -c Release \
+            -r ${{ matrix.rid }} \
+            -p:ApplicationDisplayVersion=${{ needs.test.outputs.version }} \
+            -p:ApplicationVersion=${{ github.run_number }} \
+            -p:ValidateXcodeVersion=false \
+            -o publish/mac
+      - name: Zip .app
+        shell: bash
+        run: |
+          app="$(find publish/mac -maxdepth 2 -name '*.app' -print -quit)"
+          if [ -z "$app" ]; then
+            echo "::error::.app bundle not found under publish/mac"
+            find publish/mac -maxdepth 3
+            exit 1
+          fi
+          arch="${{ matrix.rid }}"; arch="${arch#maccatalyst-}"
+          # ditto は .app のメタデータ・シンボリックリンクを保ったまま zip 化する
+          ditto -c -k --keepParent "$app" \
+            "wiql-studio-${{ needs.test.outputs.version }}-macos-$arch.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.rid }}
+          path: wiql-studio-*-macos-*.zip
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    needs: [test, windows, mac]
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums
+        shell: bash
+        run: |
+          cd artifacts
+          sha256sum wiql-studio-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      # 下書き（draft）で作る。成果物をダウンロードして起動確認してから
+      # GitHub の画面で Publish する。自動公開に変える場合は --draft を外す。
+      - name: Create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "WIQL Studio $GITHUB_REF_NAME" \
+            --generate-notes \
+            --draft \
+            artifacts/wiql-studio-*.zip artifacts/SHA256SUMS.txt
