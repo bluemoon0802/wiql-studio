@@ -69,6 +69,10 @@ tests/
 - 権限: `499b84ac-1321-427f-aa17-267ca6975798/.default`（Azure DevOps リソース）
 - リダイレクト: システムブラウザ + `http://localhost`（Windows / Mac 共通）
 - まず `AcquireTokenSilent`、失敗したら `AcquireTokenInteractive`
+- トークンキャッシュは `Microsoft.Identity.Client.Extensions.Msal` で端末に永続化する
+  （Windows: DPAPI で暗号化したファイル、Mac: キーチェーン）。アプリを再起動しても
+  再サインイン不要にするため。永続化に失敗した場合はメモリのみのキャッシュで続行し、
+  サインイン自体は壊さない（設定画面に保存できていない旨を表示する）
 - トークンの有効期限は約 1 時間。MSAL が更新を行う
 - 同意が得られない（AADSTS65001 / 90094 / 90095）ときは、管理者の同意 URL
   `https://login.microsoftonline.com/{tenant}/adminconsent?client_id={clientId}` を表示する
@@ -81,9 +85,9 @@ tests/
 
 ### 現時点の制約
 
-- Entra のトークンキャッシュはメモリのみ。アプリを再起動すると再サインインが必要
-  → 次の段階で `Microsoft.Identity.Client.Extensions.Msal` を使い、
-  Windows は DPAPI、Mac は Keychain に永続化する
+- Entra のトークンキャッシュ永続化は実装済みだが、Windows / Mac 実機で
+  再起動後に再サインイン不要であることの確認は未実施（Mac はサンドボックス下で
+  キーチェーンに書けるか、`keychain-access-groups` の権限が要るかも含めて確認する）
 - Windows の WAM（OS 標準のサインイン）は未使用。MAUI では MSAL のブローカーパッケージが使えないため、システムブラウザで統一
 - `EntraApp.DefaultClientId` は未設定。配布前に開発者がマルチテナントのアプリを登録して設定する
 
@@ -107,6 +111,8 @@ tests/
 
 - [ ] Mac Catalyst で MSAL のシステムブラウザ + localhost が動作する（サンドボックスの network.server 権限を含む）
 - [ ] Windows で同上
+- [ ] Windows / Mac で、サインイン後にアプリを再起動しても再サインイン不要
+  （トークンキャッシュ永続化。設定画面で「保存される」表示になっていること）
 - [ ] Mac Catalyst で SecureStorage（キーチェーン）に PAT を保存できる（`keychain-access-groups` の権限が必要か）
 - [ ] Windows（パッケージなしの exe）で SecureStorage に PAT を保存できる
 - [ ] Entra に接続していない組織で `X-VSS-ResourceTenant` がすべて 0 になる
@@ -138,6 +144,5 @@ tests/
 
 ## 今後の候補
 
-- トークンキャッシュの永続化
 - WIQL エディタの強化（Monaco、フィールド名の補完 `_apis/wit/fields`）
 - 配布: Windows のコード署名、Mac の署名と公証、GitHub Releases での配布
