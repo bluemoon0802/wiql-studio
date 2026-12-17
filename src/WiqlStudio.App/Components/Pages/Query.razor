@@ -5,14 +5,19 @@
 @inject SettingsStore Store
 @inject WiqlClient Client
 @inject SavedQueryClient SavedQueries
+@inject WorkItemFieldClient FieldClient
 @inject NavigationManager Nav
 @inject IFileSaver Saver
 
-<QueryEditor @ref="editor" InitialText="@initialWiql" Running="@running" OnRun="Run" OnCancel="Cancel">
+<QueryEditor @ref="editor" InitialText="@initialWiql" Running="@running" Fields="@fields" OnRun="Run" OnCancel="Cancel">
     <Status>
         @if (result is not null)
         {
             <span class="meta">@result.Rows.Count 件 · @result.QueryType · @elapsed.TotalSeconds.ToString("0.0") 秒</span>
+        }
+        @if (fieldStatus is not null)
+        {
+            <span class="meta">@fieldStatus</span>
         }
     </Status>
 </QueryEditor>
@@ -22,6 +27,7 @@
         <button @onclick="LoadSavedQueries" disabled="@(running || loadingSaved)">
             @(savedRoots is null ? "保存済みクエリを読み込む" : "保存済みクエリを再読み込み")
         </button>
+        <button @onclick="() => LoadFields(forceRefresh: true)">フィールド補完を更新</button>
         @if (loadingSaved)
         {
             <span class="meta">取得中…</span>
@@ -111,6 +117,8 @@
     private bool loadingSaved;
     private string? savedError;
     private string? selectedSaved;
+    private IReadOnlyList<WorkItemField>? fields;
+    private string? fieldStatus;
 
     protected override void OnInitialized()
     {
@@ -154,6 +162,30 @@
     }
 
     private void Cancel() => cts?.Cancel();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Store.Load().IsComplete)
+            await LoadFields(forceRefresh: false);
+    }
+
+    /// <summary>
+    /// フィールド補完の候補を取得する。失敗してもクエリ入力・実行は妨げず、
+    /// キーワード／マクロの補完だけが効く状態にする。
+    /// </summary>
+    private async Task LoadFields(bool forceRefresh)
+    {
+        try
+        {
+            fields = await FieldClient.ListAsync(Store.Load(), forceRefresh);
+            fieldStatus = $"フィールド補完: {fields.Count} 件";
+        }
+        catch (Exception ex)
+        {
+            fieldStatus = $"フィールド補完を取得できませんでした（{ErrorMessages.Describe(ex, cancelledByUser: false, "")}）";
+        }
+        StateHasChanged();
+    }
 
     private async Task LoadSavedQueries()
     {

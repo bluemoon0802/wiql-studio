@@ -7,6 +7,10 @@
 (function () {
     "use strict";
 
+    // フィールド補完候補（Azure DevOps から取得したもの）。
+    // 取得前・取得失敗時は空のままで、キーワード／マクロの補完だけが効く。
+    var completionFields = [];
+
     window.wiqlEditor = {
         // Monaco 本体と言語定義の両方が使える状態かどうか。
         // どちらか欠けていればエディタを出さず、テキスト入力のままにする。
@@ -15,8 +19,27 @@
                 && typeof monaco !== "undefined"
                 && !!monaco.editor
                 && !!monaco.languages;
+        },
+        // Blazor 側が _apis/wit/fields の結果を渡す。
+        // [{ referenceName, name, type, isQueryable, readOnly }, ...]
+        setFields: function (fields) {
+            completionFields = Array.isArray(fields) ? fields : [];
         }
     };
+
+    var keywords = [
+        "SELECT", "FROM", "WHERE", "ORDER BY", "ASC", "DESC", "ASOF",
+        "AND", "OR", "NOT", "IN", "UNDER", "EVER", "CONTAINS", "WORDS",
+        "GROUP", "MODE", "RECURSIVE", "MAYCONTAIN", "DOESNOTCONTAIN",
+        "RETURNMATCHINGCHILDREN", "MUSTCONTAIN", "WorkItems", "WorkItemLinks"
+    ];
+
+    var macros = [
+        { label: "@Me", detail: "自分に割り当てられた作業項目" },
+        { label: "@Today", detail: "今日（@Today - 7 のように日数演算も可）" },
+        { label: "@project", detail: "現在のプロジェクト" },
+        { label: "@CurrentIteration", detail: "現在のイテレーション（チーム設定が必要）" }
+    ];
 
     try {
         if (typeof monaco === "undefined" || !monaco.languages) {
@@ -79,6 +102,103 @@
                     { open: "(", close: ")" },
                     { open: "'", close: "'" }
                 ]
+            });
+
+            monaco.languages.registerCompletionItemProvider("wiql", {
+                triggerCharacters: ["[", "@", "."],
+                provideCompletionItems: function (model, position) {
+                    var line = model.getLineContent(position.lineNumber);
+                    var before = line.substring(0, position.column - 1);
+                    var after = line.substring(position.column - 1);
+                    var range = function (startColumn) {
+                        return new monaco.Range(
+                            position.lineNumber, startColumn,
+                            position.lineNumber, position.column);
+                    };
+
+                    // 文字列リテラルの中では補完しない（クォート数が奇数）
+                    var quotes = (before.match(/'/g) || []).length;
+                    if (quotes % 2 === 1) {
+                        return { suggestions: [] };
+                    }
+
+                    // [ の中: フィールド参照名を補完する。
+                    // [Source].[System.Id] の 2 つ目の [ でも同じ。
+                    var bracket = before.match(/\[([^\]]*)$/);
+                    if (bracket) {
+                        var start = position.column - bracket[1].length;
+                        // 自動で閉じられた ] が直後にある場合は重ねない
+                        var suffix = after.charAt(0) === "]" ? "" : "]";
+                        return {
+                            suggestions: completionFields.map(function (field) {
+                                return {
+                                    label: "[" + field.referenceName + "]",
+                                    kind: monaco.languages.CompletionItemKind.Field,
+                                    detail: field.name + (field.type ? " (" + field.type + ")" : ""),
+                                    documentation: field.isQueryable === false
+                                        ? "このフィールドはクエリ条件に使えません"
+                                        : undefined,
+                                    filterText: field.referenceName + " " + field.name,
+                                    insertText: field.referenceName + suffix,
+                                    range: range(start)
+                                };
+                            })
+                        };
+                    }
+
+                    // @ の後: マクロを補完する
+                    var macro = before.match(/@([A-Za-z]*)$/);
+                    if (macro) {
+                        var macroStart = position.column - macro[0].length;
+                        return {
+                            suggestions: macros.map(function (m) {
+                                return {
+                                    label: m.label,
+                                    kind: monaco.languages.CompletionItemKind.Variable,
+                                    detail: m.detail,
+                                    insertText: m.label,
+                                    range: range(macroStart)
+                                };
+                            })
+                        };
+                    }
+
+                    // それ以外: キーワード・マクロ・フィールド参照を出す。
+                    // 入力中の単語が無ければ（空白の直後など）候補を出さない。
+                    var word = before.match(/[A-Za-z_][A-Za-z0-9_]*$/);
+                    if (!word) {
+                        return { suggestions: [] };
+                    }
+                    var wordStart = position.column - word[0].length;
+                    var suggestions = keywords.map(function (keyword) {
+                        return {
+                            label: keyword,
+                            kind: monaco.languages.CompletionItemKind.Keyword,
+                            insertText: keyword,
+                            range: range(wordStart)
+                        };
+                    });
+                    macros.forEach(function (m) {
+                        suggestions.push({
+                            label: m.label,
+                            kind: monaco.languages.CompletionItemKind.Variable,
+                            detail: m.detail,
+                            insertText: m.label,
+                            range: range(wordStart)
+                        });
+                    });
+                    completionFields.forEach(function (field) {
+                        suggestions.push({
+                            label: "[" + field.referenceName + "]",
+                            kind: monaco.languages.CompletionItemKind.Field,
+                            detail: field.name + (field.type ? " (" + field.type + ")" : ""),
+                            filterText: field.referenceName + " " + field.name,
+                            insertText: "[" + field.referenceName + "]",
+                            range: range(wordStart)
+                        });
+                    });
+                    return { suggestions: suggestions };
+                }
             });
 
             monaco.editor.defineTheme("wiql-light", {

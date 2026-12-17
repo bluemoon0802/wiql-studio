@@ -28,6 +28,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<IAdoAuthenticator>(sp => sp.GetRequiredService<AuthService>());
         builder.Services.AddSingleton<WiqlClient>();
         builder.Services.AddSingleton<SavedQueryClient>();
+        builder.Services.AddSingleton<WorkItemFieldClient>();
         builder.Services.AddSingleton<IFileSaver>(FileSaver.Default);
 
         return builder.Build();

@@ -156,8 +156,17 @@ tests/
   場合はテキスト入力のまま（または戻して）クエリを書けるようにする
 - ライセンス表記は [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)
   （Monaco Editor / BlazorMonaco とも MIT）
+- 補完: `GET {org}/{project}/_apis/wit/fields?api-version=7.1` でフィールド一覧
+  （参照名・表示名・型）を取得し、Monaco の補完候補として提示する。
+  `[` の中ではフィールド参照名、`@` の後ではマクロ
+  （`@Me` / `@Today` / `@project` / `@CurrentIteration`）、
+  それ以外ではキーワード・マクロ・フィールド参照を出す。
+  文字列リテラルの中では補完しない
+- フィールド一覧のキャッシュ: 組織＋プロジェクトをキーにメモリ内へ保持し
+  30 分間再利用する（ディスクへは保存しない）。「フィールド補完を更新」ボタンで
+  強制的に取り直せる。取得に失敗してもクエリ入力・実行は妨げず、
+  キーワード／マクロの補完だけが効く
+- 認証は `IAdoAuthenticator` 経由で、Entra / PAT の両方で使える
 
 ## 今後の候補
-
-- WIQL エディタの強化（フィールド名の補完 `_apis/wit/fields`）
 - 配布: Windows のコード署名、Mac の署名と公証、GitHub Releases での配布
